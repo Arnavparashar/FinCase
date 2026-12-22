@@ -104,8 +104,7 @@ export function Loading({ slow }: { slow?: boolean }) {
         <div className="bone short" />
         {slow && (
           <p className="muted">
-            Still waiting. The server answers one request at a time, so an investigation in progress
-            holds this up.
+            Still waiting for the server.
           </p>
         )}
       </div>

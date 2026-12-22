@@ -34,6 +34,15 @@ def _numbers(value) -> list[float]:
     return []
 
 
+def _shares(value) -> list[float]:
+    """Values from 0 to 1, as percentages. Counts and key names are left out."""
+    if isinstance(value, float) and 0 <= value <= 1:
+        return [value * 100]
+    if isinstance(value, dict):
+        return [n for item in value.values() for n in _shares(item)]
+    return []
+
+
 def _contains(known: list[float], stated: float) -> bool:
     return any(abs(stated - value) <= 0.005 for value in known)
 
@@ -48,11 +57,16 @@ def check(claims: list[Claim], evidence: list[Evidence]) -> list[str]:
             problems.append(f"bad or missing citation {missing}: {claim.text}")
             continue
         supported = [n for i in claim.evidence_ids for n in _numbers(by_id[i].data)]
-        for stated in _numbers(claim.text):
+        shares = [n for i in claim.evidence_ids for n in _shares(by_id[i].data)]
+        for found in NUMBER.finditer(claim.text):
+            stated = float(found[0].replace(",", ""))
             if _contains(supported, stated):
+                continue
+            # "24.4%" is the same fact as a recorded share of 0.244.
+            if claim.text[found.end() :].startswith("%") and _contains(shares, stated):
                 continue
             # Say where the number is, so a rewrite can fix a wrong citation.
             holders = [i for i, item in by_id.items() if _contains(_numbers(item.data), stated)]
-            hint = f" (it appears in {', '.join(holders)}; cite that)" if holders else ""
+            hint = f" (it is in {' and '.join(holders)}: add that ID)" if holders else ""
             problems.append(f"number {stated:g} not in cited evidence{hint}: {claim.text}")
     return problems

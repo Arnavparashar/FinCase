@@ -37,7 +37,10 @@ DECIDE_SYSTEM = (
     "You investigate card fraud alerts. Decide whether the alerted transaction is fraud or "
     "legitimate, using only the evidence. Write 2 to 4 short claims. Each claim cites the "
     "evidence IDs it rests on, and every number in a claim must be copied exactly from that "
-    "evidence: do not round, add up or calculate. " + DATA_RULE
+    "evidence: do not round, add up or calculate. A claim that compares two pieces of evidence "
+    "cites both: the payment's own amount and time are in E1, so comparing them with the "
+    "customer's habits cites E1 and the habits' ID. Do not write IDs in the claim's text. "
+    + DATA_RULE
 )
 REVIEW_SYSTEM = (
     "You review a fraud case note. Approve it unless a claim is not supported by its cited "
@@ -168,8 +171,10 @@ def investigate(
     def decide(state: State):
         user = render(state["evidence"])
         if state.get("problems"):
-            user += "\n\nYour previous note was rejected. Fix these:\n- " + "\n- ".join(
-                state["problems"]
+            note = {"verdict": state["verdict"], "claims": [asdict(c) for c in state["claims"]]}
+            user += (
+                f"\n\nYour previous note was rejected:\n{json.dumps(note)}\n\nFix these problems, "
+                "and keep what was not criticised:\n- " + "\n- ".join(state["problems"])
             )
         reply = llm.complete(DECIDE_SYSTEM, user, DECIDE_SCHEMA)
         verdict, claims = parse_note(reply.data)

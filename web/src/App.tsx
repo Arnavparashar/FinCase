@@ -1,5 +1,15 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { alertFrom, ApiError, isLive, loadCase, loadQueue, runInvestigation, sendDecision } from "./api.ts";
+import {
+  alertFrom,
+  ApiError,
+  isLive,
+  loadCase,
+  loadQueue,
+  loadRunning,
+  runInvestigation,
+  sendDecision,
+  stopInvestigation,
+} from "./api.ts";
 import { CaseView, NewCase, Strip } from "./CaseView.tsx";
 import { Method } from "./Method.tsx";
 import { Picker } from "./Picker.tsx";
@@ -9,11 +19,16 @@ import { Footer, Header, Loading, Notice } from "./Shell.tsx";
 import type { Alert, Case, Verdict } from "./types.ts";
 import { type Page, readView, type View, writeView } from "./url.ts";
 
-type Failure = { id: string | null; during: "load" | "investigate" | "decide"; error: Error };
+type Failure = { id: string | null; during: "load" | "investigate" | "stop" | "decide"; error: Error };
 
 function explain({ during, error }: Failure): string {
   const status = error instanceof ApiError ? error.status : -1;
   if (status === 0) return "The Casefile server isn't responding. Check it's running, then try again.";
+  if (during === "stop") return "The investigation couldn't be stopped. Try again.";
+  if (status === 409 && error.message.includes("decided"))
+    return "This case was decided in another window. Refresh the page to see it.";
+  if (during === "investigate" && status === 409)
+    return "Another investigation is already running. Try again when it ends.";
   if (during === "investigate" && status === 502)
     return "The language model isn't responding. Check it's running, then investigate again.";
   if (during === "decide") return "Your decision wasn't saved. Try again.";
@@ -34,6 +49,10 @@ function Failed({ failure }: { failure: Failure }) {
 }
 
 const TITLES: Record<Page, string> = { cases: "Cases", quality: "Quality", method: "Method" };
+/** `resumed`: started by another tab, or before a refresh, so this page has to poll for the end. */
+type Run = { id: string; since: number; resumed: boolean };
+const POLL_MS = 2000;
+const POLL_FAILURES = 3;
 const NAME_KEY = "casefile.analyst";
 
 function savedName(): string {
@@ -50,7 +69,9 @@ export default function App() {
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [cases, setCases] = useState<Record<string, Case>>({});
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [running, setRunning] = useState<string | null>(null);
+  const [running, setRunning] = useState<Run | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [stopped, setStopped] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [saving, setSaving] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -58,6 +79,7 @@ export default function App() {
   const [analyst, setAnalyst] = useState(savedName);
   const heading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
+  const sending = useRef(false); // state updates too late to stop a double click
 
   const id = view.caseId;
   const found = id ? (cases[id] ?? null) : null;
@@ -127,10 +149,59 @@ export default function App() {
 
   useEffect(() => {
     if (!running) return;
-    const started = Date.now();
-    setSeconds(0);
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    const tick = () => setSeconds(Math.max(0, Math.floor((Date.now() - running.since) / 1000)));
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
+  }, [running]);
+
+  // A run outlives the page that started it: pick it up again after a refresh.
+  async function resume() {
+    const run = await loadRunning();
+    if (run.case_id)
+      setRunning({ id: run.case_id, since: Date.now() - run.seconds * 1000, resumed: true });
+  }
+  useEffect(() => {
+    if (live) resume().catch(() => {}); // the queue request reports an unreachable server
+  }, [live]);
+
+  useEffect(() => {
+    if (!running?.resumed) return;
+    const caseId = running.id;
+    let stale = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const run = await loadRunning();
+        if (stale) return;
+        failures = 0;
+        if (run.case_id !== caseId) {
+          const c = await loadCase(caseId).catch((error: ApiError) => {
+            if (error.status === 404) return null; // it ended without a result
+            throw error;
+          });
+          if (stale) return;
+          if (c) update(c);
+          else setStopped(caseId);
+          finish(caseId);
+          return;
+        }
+      } catch (error) {
+        if (stale) return;
+        if (++failures >= POLL_FAILURES) {
+          setFailure({ id: caseId, during: "investigate", error: error as Error });
+          finish(caseId);
+          return;
+        }
+      }
+      timer = setTimeout(poll, POLL_MS);
+    }
+    timer = setTimeout(poll, POLL_MS);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [running]);
 
   useEffect(() => {
@@ -169,22 +240,50 @@ export default function App() {
   }
 
   async function investigate(caseId: string) {
-    setRunning(caseId);
+    setRunning({ id: caseId, since: Date.now(), resumed: false });
+    setStopped(null);
     setFailure(null);
     try {
-      update(await runInvestigation(caseId));
+      const c = await runInvestigation(caseId);
+      if (c) update(c);
+      else setStopped(caseId);
+      finish(caseId);
     } catch (error) {
+      finish(caseId);
       setFailure({ id: caseId, during: "investigate", error: error as Error });
-    } finally {
-      setRunning(null);
+      if ((error as ApiError).status === 409) resume().catch(() => {});
+    }
+  }
+
+  function finish(caseId: string) {
+    // The focused button is about to go. Leave the user alone if they moved on.
+    const here = readView(location.search).caseId === caseId;
+    if (here && !document.activeElement?.matches("input, select, textarea")) moveFocus.current = true;
+    setRunning(null);
+    setStopping(false);
+  }
+
+  async function stop(caseId: string) {
+    setStopping(true);
+    setFailure(null);
+    moveFocus.current = true; // the Stop button is about to go
+    try {
+      await stopInvestigation(caseId);
+    } catch (error) {
+      if ((error as ApiError).status === 409) return; // it ended first; its result is on the way
+      setStopping(false);
+      setFailure({ id: caseId, during: "stop", error: error as Error });
     }
   }
 
   async function decide(c: Case, verdict: Verdict, name: string, comment: string) {
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true);
     setFailure(null);
     try {
-      const override = verdict !== c.investigation.verdict;
+      const proposed = c.investigation.verdict;
+      const override = proposed && verdict !== proposed;
       update(
         live
           ? await sendDecision(c.id, verdict, name, comment)
@@ -194,6 +293,7 @@ export default function App() {
     } catch (error) {
       setFailure({ id: c.id, during: "decide", error: error as Error });
     } finally {
+      sending.current = false;
       setSaving(false);
     }
   }
@@ -246,11 +346,15 @@ export default function App() {
         <NewCase
           alert={alert}
           headingRef={heading}
-          running={running === id}
-          blocked={running !== null && running !== id}
+          running={running?.id === id}
+          stopping={stopping && running?.id === id}
+          stopped={stopped === id}
+          blocked={running !== null && running.id !== id}
           seconds={seconds}
           error={problem && <Failed failure={problem} />}
           onInvestigate={() => investigate(alert.case_id)}
+          onStop={() => stop(alert.case_id)}
+          onGoToRunning={() => running && open(running.id)}
         />
       );
     if (found)

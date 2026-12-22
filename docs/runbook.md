@@ -21,6 +21,9 @@ casefile-api                   # http://127.0.0.1:8000
 The model comes from `--model` or `CASEFILE_LLM`, for example `ollama:qwen2.5:7b` or
 `anthropic:claude-haiku-5-5` (which needs `ANTHROPIC_API_KEY` and costs money).
 
+Stop ends a run and saves nothing. Closing the page does not stop it: open the case again to
+see it or stop it.
+
 ## Testing with a real model
 
 ```powershell

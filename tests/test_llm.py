@@ -1,4 +1,7 @@
 import json
+import socket
+import threading
+import time
 
 import pytest
 
@@ -17,7 +20,7 @@ def anthropic_payload(text, stop="end_turn"):
 def test_hosted_reply_is_parsed_and_costed(monkeypatch):
     sent = {}
 
-    def fake(url, body, headers):
+    def fake(url, body, headers, stop):
         sent.update(url=url, body=body, headers=headers)
         return anthropic_payload(json.dumps({"ok": True}))
 
@@ -58,3 +61,64 @@ def test_env_file_does_not_override(tmp_path, monkeypatch):
 
     assert (os.environ["CASEFILE_A"], os.environ["CASEFILE_B"]) == ("1", "kept")
     monkeypatch.delenv("CASEFILE_A")
+
+
+@pytest.fixture
+def silent_backend():
+    """Never answers, and keeps its side open after the client leaves (sets `gone`)."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    received, gone, closed = (threading.Event() for _ in range(3))
+
+    def serve():
+        client, _ = listener.accept()
+        with client:
+            client.settimeout(10)
+            while client.recv(65536):
+                received.set()
+            gone.set()
+            closed.wait(10)
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{listener.getsockname()[1]}", received, gone
+    closed.set()
+    listener.close()
+
+
+def test_stop_cuts_a_model_call_under_way(silent_backend):
+    url, received, gone = silent_backend
+    stop, outcome = gateway.StopSignal(), []
+
+    def ask():
+        try:
+            gateway.OllamaLLM("m", url, stop).complete("s", "u", {})
+        except gateway.Stopped:
+            outcome.append("stopped")
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    assert received.wait(5)
+    start = time.perf_counter()
+    stop.stop()
+    thread.join(5)
+    assert outcome == ["stopped"] and time.perf_counter() - start < 2
+    assert gone.wait(2)  # the backend sees the client leave, so it stops generating
+
+
+def test_no_call_is_made_after_a_stop():
+    stop = gateway.StopSignal()
+    stop.stop()
+    with pytest.raises(gateway.Stopped):
+        gateway.OllamaLLM("m", "http://127.0.0.1:9", stop).complete("s", "u", {})
+
+
+def test_an_unreachable_backend_is_an_os_error():
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+    with pytest.raises(OSError):
+        gateway.OllamaLLM("m", f"http://127.0.0.1:{port}").complete("s", "u", {})
+
+
+def test_an_error_reply_is_an_os_error(monkeypatch):
+    monkeypatch.setattr(gateway, "_post", lambda *a: {"error": "model not found"})
+    with pytest.raises(OSError, match="model not found"):
+        gateway.OllamaLLM("m").complete("s", "u", {})

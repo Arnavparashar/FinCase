@@ -86,3 +86,33 @@ def test_scores_count_unusable_verdicts_as_wrong():
     assert (scored["accuracy"], scored["recall"], scored["precision"]) == (0.5, 1.0, 1.0)
     low, high = wilson(5, 10)
     assert 0.23 < low < 0.24 and 0.76 < high < 0.77
+
+
+def test_deciding_without_a_proposal_is_not_an_override(box):
+    result = investigate(Scripted(PLAN, {}, {}, {}), box, box.alert())
+    assert result.verdict is None
+    store = Store(":memory:")
+    store.record_investigation("t030", "scripted", result)
+    store.record_decision("t030", "analyst", "fraud", "")
+    assert store.latest("t030", "decision")["override"] is None
+    assert store.override_rate() is None
+
+
+def test_a_rewrite_sees_the_rejected_draft_and_where_the_number_is(box):
+    llm = Scripted(PLAN, note("Spent 999999."), note("Odd."), APPROVE)
+    seen = []
+    complete = llm.complete
+    llm.complete = lambda system, user, schema: (seen.append(user), complete(system, user, schema))[
+        1
+    ]
+    assert investigate(llm, box, box.alert()).status == "ready_for_human"
+    assert '"Spent 999999."' in seen[2] and "Fix these problems" in seen[2]
+
+
+def test_a_blank_name_cannot_sign_a_decision(box):
+    store = Store(":memory:")
+    store.record_investigation(
+        "t030", "s", investigate(Scripted(PLAN, note("Odd."), APPROVE), box, box.alert())
+    )
+    with pytest.raises(ValueError):
+        store.record_decision("t030", "  ", "fraud", "")

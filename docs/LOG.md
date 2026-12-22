@@ -84,5 +84,30 @@ The owner asked for every feature to be completed before testing, with no downlo
   fails if the Quality page and `docs/baselines.md` disagree. CI runs it.
 - **Checked in Chrome** at desktop, 768 and 360 px: no sideways scroll, text contrast of 4.5:1
   or more, search by keyboard, Back button, and failure messages using faked replies.
-- **Known gaps:** the queue API returns the top 200 cases only. The theme's own fonts are not
+- **Known gaps:** the theme's own fonts are not
   bundled, so a system font shows unless they are installed. No agent evaluation has been run.
+
+## 2026-12-23: stop button and flow testing
+
+The owner asked for a way to stop an investigation, then for flow tests to find gaps. Tests ran
+the real API and data on a scratch log, with a fake model giving good, slow, broken and hostile
+replies, plus short runs on the local model.
+
+- **Stop:** `POST /cases/{id}/stop` cuts the model connection and saves nothing. Ollama stopped
+  generating at once. `GET /investigation` lets a refreshed page pick a run back up.
+- **The server no longer blocks** during an investigation. One runs at a time.
+- **Found and fixed:**
+  - Every real note had failed its check, with true facts but the wrong citation. The prompt now
+    says when to cite two sources, and a rewrite sees the rejected draft. On six validation
+    cases outside the golden set, notes passing went from 0 to 5. **Correct verdicts stayed at
+    4 of 6**, with two legitimate payments called fraud both times. Six cases is a debugging
+    check, not an evaluation.
+  - "24.4%" was rejected when the evidence said 0.244.
+  - A double click saved a decision twice.
+  - A missing name or comment was logged as "None". Blank names are now refused everywhere.
+  - A decided case could be investigated again under the old decision. This is now refused.
+  - Deciding a case with no proposed verdict counted as overriding the agent.
+  - Only 200 of 1,206 cases could be reached.
+  - An Ollama error reply showed as "internal error"; an unknown case crashed the command line.
+- **Still open:** the check cannot see a wrong comparison ("679.63 is within 161.37"), so a note
+  can pass and still be wrong. The full evaluation has not been run.

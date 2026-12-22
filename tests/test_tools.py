@@ -74,6 +74,13 @@ def test_triage_groups_bursts_and_ranks_by_expected_loss():
 def test_wrong_citation_feedback_names_the_right_evidence():
     evidence = [Evidence("E1", "alert", {"amount": 50.5}), Evidence("E3", "velocity", {})]
     (problem,) = check([Claim("Amount was 50.5", ("E3",))], evidence)
-    assert "appears in E1" in problem
+    assert "it is in E1: add that ID" in problem
     (problem,) = check([Claim("Amount was 77", ("E1",))], evidence)
-    assert "appears in" not in problem
+    assert "it is in" not in problem
+
+
+def test_a_share_may_be_written_as_a_percentage():
+    evidence = [Evidence("E3", "customer_profile", {"night_share": 0.244, "median_amount": 40.0})]
+    assert check([Claim("24.4% of payments are at night", ("E3",))], evidence) == []
+    assert check([Claim("24.4 payments are at night", ("E3",))], evidence)
+    assert check([Claim("24.5% of payments are at night", ("E3",))], evidence)

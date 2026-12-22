@@ -58,8 +58,15 @@ export async function loadQueue(live: boolean): Promise<{ alerts: Alert[]; recor
 }
 
 export const loadCase = (id: string) => request<Case>(`cases/${encodeURIComponent(id)}`);
+/** Resolves when the run ends. Null means it was stopped and nothing was saved. */
 export const runInvestigation = (id: string) =>
-  post<Case>(`cases/${encodeURIComponent(id)}/investigate`, {});
+  post<Case | { stopped: true }>(`cases/${encodeURIComponent(id)}/investigate`, {}).then((reply) =>
+    "stopped" in reply ? null : reply,
+  );
+export const stopInvestigation = (id: string) =>
+  post<{ stopping: true }>(`cases/${encodeURIComponent(id)}/stop`, {});
+export const loadRunning = () =>
+  request<{ case_id: string | null; seconds: number }>("investigation");
 export const sendDecision = (id: string, verdict: Verdict, analyst: string, comment: string) =>
   post<Case>(`cases/${encodeURIComponent(id)}/decision`, { verdict, analyst, comment });
 

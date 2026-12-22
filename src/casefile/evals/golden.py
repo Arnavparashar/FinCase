@@ -65,13 +65,13 @@ def build(scored: pd.DataFrame, history: pd.DataFrame, seed: int = 0) -> list[di
 
 
 def add_overrides(store: Store, cases: list[dict]) -> list[dict]:
-    """A human override becomes a reviewed golden case."""
+    """Cases the agent got wrong, or could not answer, become reviewed golden cases."""
     known = {c["trans_num"] for c in cases}
     for (case_id,) in store.db.execute(
         "SELECT DISTINCT case_id FROM events WHERE kind = 'decision'"
     ).fetchall():
         decision = store.latest(case_id, "decision")
-        if decision["override"] and case_id not in known:
+        if decision["override"] is not False and case_id not in known:
             added = case(case_id, "human_override", decision["verdict"] == "fraud")
             cases.append({**added, "reviewed": True})
     return cases

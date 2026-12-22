@@ -48,14 +48,18 @@ class Store:
     def record_decision(self, case_id: str, analyst: str, verdict: str, comment: str) -> None:
         if self.latest(case_id, "investigation") is None:
             raise KeyError(f"no investigation for case {case_id}")
+        if not analyst.strip():
+            raise ValueError("analyst is required")
         if verdict not in ("fraud", "legitimate"):
             raise ValueError("verdict must be 'fraud' or 'legitimate'")
         proposed = self.latest(case_id, "investigation")["verdict"]
+        # With no proposal there is nothing to override.
+        override = verdict != proposed if proposed else None
         self._append(
             case_id,
             analyst,
             "decision",
-            {"verdict": verdict, "override": verdict != proposed, "comment": comment},
+            {"verdict": verdict, "override": override, "comment": comment},
         )
 
     def latest(self, case_id: str, kind: str) -> dict | None:
@@ -78,6 +82,9 @@ class Store:
         ).fetchone()
         return first[0], last[0]
 
+    def case_ids(self) -> set[str]:
+        return {row[0] for row in self.db.execute("SELECT DISTINCT case_id FROM events")}
+
     def queue(self) -> list[str]:
         """Investigated cases with no human decision yet, oldest first."""
         rows = self.db.execute(
@@ -87,7 +94,8 @@ class Store:
         return [row[0] for row in rows]
 
     def override_rate(self) -> float | None:
-        """Share of decided cases where the latest human verdict differs from the agent's."""
+        """How often the latest human verdict differs from the agent's, where it gave one."""
         rows = self.db.execute("SELECT DISTINCT case_id FROM events WHERE kind = 'decision'")
         decided = [self.latest(row[0], "decision")["override"] for row in rows.fetchall()]
-        return sum(decided) / len(decided) if decided else None
+        judged = [override for override in decided if override is not None]
+        return sum(judged) / len(judged) if judged else None

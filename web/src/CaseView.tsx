@@ -49,12 +49,16 @@ export function NewCase(props: {
   alert: Alert;
   headingRef?: Ref<HTMLHeadingElement>;
   running: boolean;
+  stopping: boolean;
+  stopped: boolean;
   blocked: boolean;
   seconds: number;
   error: ReactNode;
   onInvestigate: () => void;
+  onStop: () => void;
+  onGoToRunning: () => void;
 }) {
-  const { alert, running, seconds } = props;
+  const { alert, running, stopping, seconds } = props;
   const minutes = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   return (
     <section className="card notice">
@@ -73,13 +77,27 @@ export function NewCase(props: {
         >
           {running ? `Investigating ${minutes}` : "Investigate"}
         </button>
+        {running && (
+          <button className="pill" disabled={stopping} onClick={props.onStop}>
+            {stopping ? "Stopping" : "Stop"}
+          </button>
+        )}
+        {props.blocked && (
+          <button className="pill" onClick={props.onGoToRunning}>
+            Go to the running case
+          </button>
+        )}
       </div>
       <p className="muted" role="status">
-        {running
-          ? "The assistant is gathering evidence and writing a note. This can take a few minutes."
-          : props.blocked
-            ? "Another investigation is running. This one can start when it finishes."
-            : "The assistant gathers the evidence and suggests a verdict. You decide."}
+        {stopping
+          ? "Stopping the assistant."
+          : running
+            ? "The assistant is gathering evidence and writing a note. This can take a few minutes. You can open other cases while it works."
+            : props.blocked
+              ? "Another investigation is running. This one can start when it ends."
+              : props.stopped
+                ? "Stopped. Nothing was saved."
+                : "The assistant gathers the evidence and suggests a verdict. You decide."}
       </p>
       {props.error}
     </section>

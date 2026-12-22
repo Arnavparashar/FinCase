@@ -53,10 +53,17 @@ test("a decided case says so and offers the next one", async () => {
 });
 
 test("an unchecked case can be investigated once at a time", async () => {
-  const props = { alert: makeAlert("a"), running: false, blocked: false, seconds: 75, error: null, onInvestigate: none };
+  const props = { alert: makeAlert("a"), running: false, stopping: false, stopped: false, blocked: false, seconds: 75, error: null, onInvestigate: none, onStop: none, onGoToRunning: none };
   assert.match(await render("CaseView", "NewCase", props), />Investigate</);
   assert.match(await render("CaseView", "NewCase", { ...props, running: true }), /disabled="">Investigating 1:15/);
-  assert.match(await render("CaseView", "NewCase", { ...props, blocked: true }), /Another investigation is running/);
+  const busy = await render("CaseView", "NewCase", { ...props, running: true });
+  assert.match(busy, />Stop</);
+  assert.match(await render("CaseView", "NewCase", { ...props, running: true, stopping: true }), /disabled="">Stopping</);
+  assert.match(await render("CaseView", "NewCase", { ...props, stopped: true }), /Nothing was saved/);
+  const blocked = await render("CaseView", "NewCase", { ...props, blocked: true });
+  assert.match(blocked, /Another investigation is running/);
+  assert.match(blocked, />Go to the running case</);
+  assert.doesNotMatch(blocked, />Stop</);
 });
 
 test("the picker shows results, no results and nothing waiting", async () => {

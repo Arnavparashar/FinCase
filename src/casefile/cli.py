@@ -43,9 +43,15 @@ def main() -> None:
             found = store.latest(case_id, "investigation")
             print(f"{case_id}  {found['verdict']}  {found['status']}")
     elif args.command == "show":
-        print(json.dumps(store.latest(args.case_id, "investigation"), indent=2))
+        found = store.latest(args.case_id, "investigation")
+        if found is None:
+            parser.exit(1, f"no investigation for case {args.case_id}\n")
+        print(json.dumps(found, indent=2))
     else:
-        store.record_decision(args.case_id, args.analyst, args.verdict, args.comment)
+        try:
+            store.record_decision(args.case_id, args.analyst, args.verdict, args.comment)
+        except (KeyError, ValueError) as error:
+            parser.exit(1, f"{error.args[0]}\n")
         print("recorded")
 
 

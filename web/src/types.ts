@@ -30,7 +30,7 @@ export interface Case {
     cost_usd: number;
     steps: Step[];
   };
-  decision: { verdict: Verdict; override: boolean; comment: string } | null;
+  decision: { verdict: Verdict; override: boolean | null; comment: string } | null;
 }
 
 export interface Alert {
