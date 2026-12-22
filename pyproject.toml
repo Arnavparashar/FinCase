@@ -19,6 +19,7 @@ casefile-train = "casefile.model.train:main"
 casefile-case = "casefile.case:main"
 casefile = "casefile.cli:main"
 casefile-eval = "casefile.evaluate:main"
+casefile-export = "casefile.export:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/casefile"]

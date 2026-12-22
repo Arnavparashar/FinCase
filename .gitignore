@@ -16,3 +16,5 @@ CLAUDE.local.md
 /data/
 # Trained models (only load pickle files you made yourself)
 /artifacts/
+node_modules/
+web/dist/
