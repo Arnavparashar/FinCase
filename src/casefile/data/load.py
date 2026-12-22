@@ -16,6 +16,7 @@ COLUMNS = [
     "merch_lat",
     "merch_long",
     "is_fraud",
+    "dob",  # only used for the age band; no tool returns it
 ]
 
 

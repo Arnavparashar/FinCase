@@ -19,6 +19,7 @@ def raw_rows() -> pd.DataFrame:
             "amt": rng.uniform(1, 500, n).round(2),
             "lat": 40.0,
             "long": -75.0,
+            "dob": "1980-05-17",
             "merch_lat": 40.0 + rng.uniform(-1, 1, n),
             "merch_long": -75.0 + rng.uniform(-1, 1, n),
             "is_fraud": [int(i % 10 == 0) for i in range(n)],

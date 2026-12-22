@@ -1,7 +1,12 @@
+import pandas as pd
+
 from casefile.claims import Claim, check
 from casefile.data.load import load_transactions
+from casefile.features import build_features
 from casefile.masking import card_token
+from casefile.similar import CaseIndex
 from casefile.tools import Evidence, Toolbox
+from casefile.triage import triage
 
 
 def gather(box):
@@ -36,3 +41,31 @@ def test_claim_checker():
     assert len(check([Claim("9 transactions", ("E1",))], evidence)) == 1
     assert len(check([Claim("Busy card", ("E9",))], evidence)) == 1
     assert len(check([Claim("Busy card", ())], evidence)) == 1
+
+
+def test_similar_cases_only_use_outcomes_already_known(csv_path):
+    df = load_transactions([csv_path])
+    df["ts"] = pd.Timestamp("2020-01-01") + pd.to_timedelta(range(len(df)), unit="D")
+    df["amt"] = 2000.0
+    index = CaseIndex(df, build_features(df))
+    found = Toolbox(df, "t050", index).similar_cases().data
+    assert found["total"] == 5
+    early = Toolbox(df, "t020", index).similar_cases().data
+    assert early["total"] == 0  # nothing is older than the 30-day label delay yet
+
+
+def test_triage_groups_bursts_and_ranks_by_expected_loss():
+    frame = pd.DataFrame(
+        {
+            "trans_num": ["a", "b", "c", "d"],
+            "cc_num": ["1", "1", "1", "2"],
+            "ts": pd.to_datetime(
+                ["2020-01-01 00:00", "2020-01-01 05:00", "2020-01-09 00:00", "2020-01-01 00:00"]
+            ),
+            "amt": [100.0, 200.0, 50.0, 900.0],
+            "probability": [0.5, 0.9, 0.9, 0.9],
+        }
+    )
+    cases = triage(frame)
+    assert [c["alerts"] for c in cases] == [["d"], ["a", "b"], ["c"]]
+    assert cases[1]["case_id"] == "b"

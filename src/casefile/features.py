@@ -29,6 +29,7 @@ def _card_features(card: pd.DataFrame) -> pd.DataFrame:
             "spend_24h": totals[prior] - totals[day_start],
             "hours_since_prev": np.where(has_history, since, np.nan),
             "first_time_merchant": (~card["merchant"].duplicated()).astype(int),
+            "account_age_days": (ts - ts[0]) / np.timedelta64(1, "D"),
         },
         index=card.index,
     )
@@ -43,6 +44,10 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     features = pd.concat(per_card).loc[df.index]
 
     features["amt"] = df["amt"]
+    features["round_amount"] = (df["amt"] % 1 == 0).astype(int)
+    if "dob" in df:
+        years = (df["ts"] - pd.to_datetime(df["dob"])).dt.days // 365
+        features["age_band"] = np.searchsorted([25, 35, 45, 55, 65], years, side="right")
     features["hour"] = df["ts"].dt.hour
     features["is_night"] = ((df["ts"].dt.hour >= 22) | (df["ts"].dt.hour < 4)).astype(int)
     return features

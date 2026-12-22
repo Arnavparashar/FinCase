@@ -1,25 +1,28 @@
 """Investigator and reviewer as a LangGraph graph.
 
-plan -> gather -> decide -> claim check -> review, with at most MAX_ROUNDS drafts.
-Anything unresolved goes to a human instead of failing silently.
+plan -> gather -> decide -> claim check -> review. A case gets at most MAX_ROUNDS drafts and
+MAX_TOKENS tokens; anything unresolved goes to a human instead of failing silently.
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from casefile.agents.llm import LLM
+from casefile.agents.llm import LLM, Reply
 from casefile.claims import Claim, check
 from casefile.tools import Evidence, Toolbox
 
 MAX_ROUNDS = 3
+MAX_TOKENS = 30_000
+# The investigator's allowlist. The reviewer calls no tools.
 TOOLS = {
     "velocity": "counts and spend in the last 1h and 24h",
     "customer_profile": "this card's usual amounts, hours and categories",
     "transaction_history": "the card's most recent transactions",
     "merchant_risk": "past fraud rate at this merchant",
+    "similar_cases": "outcomes of similar past cases",
 }
 VERDICTS = ("fraud", "legitimate")
 
@@ -41,37 +44,30 @@ REVIEW_SYSTEM = (
     "evidence or the verdict does not follow from the claims. " + DATA_RULE
 )
 
-PLAN_SCHEMA = {
-    "type": "object",
-    "properties": {"checks": {"type": "array", "items": {"type": "string", "enum": list(TOOLS)}}},
-    "required": ["checks"],
-}
-DECIDE_SCHEMA = {
-    "type": "object",
-    "properties": {
+
+def _object(properties: dict) -> dict:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+STRINGS = {"type": "array", "items": {"type": "string"}}
+PLAN_SCHEMA = _object(
+    {"checks": {"type": "array", "items": {"type": "string", "enum": list(TOOLS)}}}
+)
+DECIDE_SCHEMA = _object(
+    {
         "verdict": {"type": "string", "enum": list(VERDICTS)},
         "claims": {
             "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "text": {"type": "string"},
-                    "evidence_ids": {"type": "array", "items": {"type": "string"}},
-                },
-                "required": ["text", "evidence_ids"],
-            },
+            "items": _object({"text": {"type": "string"}, "evidence_ids": STRINGS}),
         },
-    },
-    "required": ["verdict", "claims"],
-}
-REVIEW_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "approved": {"type": "boolean"},
-        "objections": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["approved", "objections"],
-}
+    }
+)
+REVIEW_SCHEMA = _object({"approved": {"type": "boolean"}, "objections": STRINGS})
 
 
 @dataclass
@@ -84,6 +80,8 @@ class Result:
     calls: int
     tokens: int
     seconds: float
+    cost_usd: float = 0.0
+    steps: list[dict] = field(default_factory=list)  # the trace, one entry per model call
 
 
 class State(TypedDict, total=False):
@@ -93,9 +91,32 @@ class State(TypedDict, total=False):
     claims: list[Claim]
     problems: list[str]
     rounds: int
-    calls: int
-    tokens: int
-    seconds: float
+    steps: list[dict]
+
+
+def _step(name: str, reply: Reply) -> dict:
+    return {
+        "step": name,
+        "tokens": reply.tokens,
+        "seconds": round(reply.seconds, 3),
+        "cost_usd": reply.cost_usd,
+        "output": reply.data,
+    }
+
+
+def _result(verdict, claims, evidence, problems, steps) -> Result:
+    return Result(
+        verdict,
+        claims,
+        evidence,
+        "needs_human" if problems else "ready_for_human",
+        problems,
+        len(steps),
+        sum(s["tokens"] for s in steps),
+        sum(s["seconds"] for s in steps),
+        sum(s["cost_usd"] for s in steps),
+        steps,
+    )
 
 
 def render(evidence: list[Evidence]) -> str:
@@ -118,14 +139,14 @@ def parse_note(data: dict | None) -> tuple[str | None, list[Claim]]:
     return verdict, claims
 
 
-def _ask(llm: LLM, state: State, system: str, user: str, schema: dict):
-    reply = llm.complete(system, user, schema)
-    state_update = {
-        "calls": state.get("calls", 0) + 1,
-        "tokens": state.get("tokens", 0) + reply.tokens,
-        "seconds": state.get("seconds", 0.0) + reply.seconds,
-    }
-    return reply.data, state_update
+def review_note(llm: LLM, evidence: list[Evidence], verdict: str, claims: list[Claim]):
+    """The reviewer agent. Returns (objections, reply); no objections means approved."""
+    note = json.dumps({"verdict": verdict, "claims": [asdict(c) for c in claims]})
+    reply = llm.complete(REVIEW_SYSTEM, f"{render(evidence)}\n\nNote:\n{note}", REVIEW_SCHEMA)
+    if reply.data and reply.data.get("approved") is True:
+        return [], reply
+    objections = (reply.data or {}).get("objections") or ["reviewer did not approve"]
+    return [str(o) for o in objections], reply
 
 
 def investigate(
@@ -136,12 +157,10 @@ def investigate(
 
     def plan(state: State):
         menu = "\n".join(f"- {name}: {text}" for name, text in TOOLS.items())
-        data, used = _ask(
-            llm, state, PLAN_SYSTEM, f"Checks:\n{menu}\n\n{render(given)}", PLAN_SCHEMA
-        )
-        chosen = data.get("checks") if data else None
+        reply = llm.complete(PLAN_SYSTEM, f"Checks:\n{menu}\n\n{render(given)}", PLAN_SCHEMA)
+        chosen = reply.data.get("checks") if reply.data else None
         known = [c for c in dict.fromkeys(chosen or []) if c in TOOLS]
-        return {"checks": known or list(TOOLS), **used}
+        return {"checks": known or list(TOOLS), "steps": [_step("plan", reply)]}
 
     def gather(state: State):
         return {"evidence": given + [getattr(box, name)() for name in state["checks"]]}
@@ -152,8 +171,8 @@ def investigate(
             user += "\n\nYour previous note was rejected. Fix these:\n- " + "\n- ".join(
                 state["problems"]
             )
-        data, used = _ask(llm, state, DECIDE_SYSTEM, user, DECIDE_SCHEMA)
-        verdict, claims = parse_note(data)
+        reply = llm.complete(DECIDE_SYSTEM, user, DECIDE_SCHEMA)
+        verdict, claims = parse_note(reply.data)
         problems = (
             check(claims, state["evidence"]) if verdict else ["output did not match the schema"]
         )
@@ -162,32 +181,24 @@ def investigate(
             "claims": claims,
             "problems": problems,
             "rounds": state.get("rounds", 0) + 1,
-            **used,
+            "steps": state["steps"] + [_step("decide", reply)],
         }
 
     def review(state: State):
-        note = json.dumps(
-            {"verdict": state["verdict"], "claims": [asdict(c) for c in state["claims"]]}
-        )
-        data, used = _ask(
-            llm,
-            state,
-            REVIEW_SYSTEM,
-            f"{render(state['evidence'])}\n\nNote:\n{note}",
-            REVIEW_SCHEMA,
-        )
-        if data and data.get("approved") is True:
-            return {"problems": [], **used}
-        objections = (data or {}).get("objections") or ["reviewer did not approve"]
-        return {"problems": [str(o) for o in objections], **used}
+        objections, reply = review_note(llm, state["evidence"], state["verdict"], state["claims"])
+        return {"problems": objections, "steps": state["steps"] + [_step("review", reply)]}
+
+    def may_retry(state: State) -> bool:
+        spent = sum(s["tokens"] for s in state["steps"])
+        return state["rounds"] < MAX_ROUNDS and spent < MAX_TOKENS
 
     def after_decide(state: State):
         if not state["problems"]:
             return "review"
-        return "decide" if state["rounds"] < MAX_ROUNDS else END
+        return "decide" if may_retry(state) else END
 
     def after_review(state: State):
-        return "decide" if state["problems"] and state["rounds"] < MAX_ROUNDS else END
+        return "decide" if state["problems"] and may_retry(state) else END
 
     graph = StateGraph(State)
     for name, node in (("plan", plan), ("gather", gather), ("decide", decide), ("review", review)):
@@ -199,15 +210,8 @@ def investigate(
     graph.add_conditional_edges("review", after_review, ["decide", END])
     final = graph.compile().invoke({})
 
-    return Result(
-        final["verdict"],
-        final["claims"],
-        final["evidence"],
-        "needs_human" if final["problems"] else "ready_for_human",
-        final["problems"],
-        final["calls"],
-        final["tokens"],
-        final["seconds"],
+    return _result(
+        final["verdict"], final["claims"], final["evidence"], final["problems"], final["steps"]
     )
 
 
@@ -217,5 +221,4 @@ def single_call(llm: LLM, box: Toolbox, alert: Evidence, extra: list[Evidence]) 
     reply = llm.complete(DECIDE_SYSTEM, render(evidence), DECIDE_SCHEMA)
     verdict, claims = parse_note(reply.data)
     problems = check(claims, evidence) if verdict else ["output did not match the schema"]
-    status = "needs_human" if problems else "ready_for_human"
-    return Result(verdict, claims, evidence, status, problems, 1, reply.tokens, reply.seconds)
+    return _result(verdict, claims, evidence, problems, [_step("decide", reply)])

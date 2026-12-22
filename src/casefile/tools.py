@@ -10,8 +10,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from casefile.masking import card_token
-
-LABEL_DELAY = pd.Timedelta(days=30)
+from casefile.similar import LABEL_DELAY, CaseIndex
 
 
 @dataclass(frozen=True)
@@ -24,11 +23,13 @@ class Evidence:
 class Toolbox:
     """Tools bound to one case."""
 
-    def __init__(self, transactions: pd.DataFrame, trans_num: str):
+    def __init__(self, transactions: pd.DataFrame, trans_num: str, index: CaseIndex | None = None):
         match = transactions[transactions["trans_num"] == trans_num]
         if len(match) != 1:
             raise KeyError(f"unknown transaction {trans_num}")
         self.case = match.iloc[0]
+        self._row = match.index[0]
+        self._index = index
         before = transactions[transactions["ts"] < self.case["ts"]]
         self._card = before[before["cc_num"] == self.case["cc_num"]].sort_values("ts")
         self._merchant = before[before["merchant"] == self.case["merchant"]]
@@ -100,3 +101,12 @@ class Toolbox:
         if len(known):
             data["fraud_percent"] = round(float(known["is_fraud"].mean()) * 100, 2)
         return self._evidence("merchant_risk", data)
+
+    def similar_cases(self) -> Evidence:
+        found = []
+        if self._index is not None:
+            found = self._index.search(self._row, self.case["category"], self.case["ts"])
+        frauds = sum(c["outcome"] == "fraud" for c in found)
+        return self._evidence(
+            "similar_cases", {"cases": found, "fraud_count": frauds, "total": len(found)}
+        )
