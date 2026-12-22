@@ -3,8 +3,8 @@
 LLM agents investigate card-fraud alerts raised by an ML model. A human approves every
 outcome. Design: `docs/design.md`.
 
-**Current stage:** data check, baselines and investigation tools are built. The agents, API
-and web app do not exist yet.
+**Current stage:** data check, baselines, tools, agents, approval log and evaluation are
+built. The API and web app do not exist yet.
 
 ## Commands (PowerShell, from this folder, with `.venv` activated)
 
@@ -15,6 +15,8 @@ ruff check .               # lint
 casefile-data-check        # needs CSVs in data/raw/, writes docs/data.md
 casefile-train             # writes docs/baselines.md and artifacts/model.pkl
 casefile-case              # evidence for one validation alert
+casefile investigate       # run the agents (needs Ollama)
+casefile-eval              # compare systems, writes docs/evaluation.md
 ```
 
 Run `pytest` and `ruff check .` before calling a change done.
@@ -23,6 +25,8 @@ Run `pytest` and `ruff check .` before calling a change done.
 
 - `src/casefile/data/`: loading, time split, data check
 - `src/casefile/features.py`: point-in-time features
+- `src/casefile/model/`: baselines and metrics
+- `src/casefile/agents/`: LLM gateway and investigator graph
 - `tests/`: unit tests on made-up rows
 - `docs/decisions/`: one short record per major design choice
 

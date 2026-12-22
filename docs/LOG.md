@@ -32,3 +32,14 @@ The owner delegated the decisions for this run.
 - **Added** `casefile-case`, which shows the evidence for one alert.
 - **Repository:** the owner asked for commits and pushes to
   `github.com/Arnavparashar/FinCase`. The design doc was copied to `design.md` so links work.
+
+## 2026-12-22: agents, approval and evaluation
+
+- **LangGraph** graph: plan, gather, decide, claim check, review; at most 3 drafts, then the
+  case goes to a human.
+- **Local model:** Ollama with `qwen2.5:7b`, chosen to fit a 6 GB GPU. No data leaves the
+  machine.
+- **Audit log:** SQLite, append-only by trigger. An override is a new event.
+- **Evaluation:** random sample of validation alerts. The rules verdict is "two or more rules
+  fired", fixed before the first run. Unusable model output counts as wrong.
+- **Git history** rebuilt as logical commits for the new `FinCase` repository.

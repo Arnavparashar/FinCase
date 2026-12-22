@@ -3,7 +3,8 @@
 Fraud alerts investigated by LLM agents, approved by a human, and measured against simple
 baselines. Design: `docs/design.md`.
 
-**Status:** data check, baselines and investigation tools are built. The agents are not.
+**Status:** data check, baselines, tools, agents, approval log and evaluation harness are
+built. The API and web console are not.
 
 ## Flow
 
@@ -18,9 +19,13 @@ flowchart LR
     F --> G
     F --> H[Alerts]
     H --> I[Read-only tools]
-    I --> J["Investigator agent (not built)"]
+    I --> J[Investigator agent]
     J --> K[Claim check]
-    K --> L["Human approval (not built)"]
+    K -- rejected --> J
+    K --> R[Reviewer agent]
+    R -- objections --> J
+    R --> L[Human approval]
+    L --> M[(Audit log)]
 ```
 
 | Step | Command or module | Output |
@@ -28,7 +33,11 @@ flowchart LR
 | 1. Check the data | `casefile-data-check` | `docs/data.md` |
 | 2. Train and compare baselines | `casefile-train` | `docs/baselines.md`, `artifacts/model.pkl` |
 | 3. Gather evidence for one alert | `casefile-case` | score, drivers and evidence with IDs |
-| 4. Check a case note | `casefile.claims.check` | list of problems |
+| 4. Investigate alerts | `casefile investigate --limit 5` | verdict and cited note |
+| 5. Approve or override | `casefile queue`, `show`, `decide` | append-only audit log |
+| 6. Evaluate | `casefile-eval` | `docs/evaluation.md` |
+
+Steps 4 to 6 need [Ollama](https://ollama.com) with `ollama pull qwen2.5:7b`.
 
 ## Setup (PowerShell)
 
