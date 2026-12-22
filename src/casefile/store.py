@@ -28,10 +28,11 @@ BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
 
 
 class Store:
-    def __init__(self, path: Path | str = "artifacts/cases.db"):
+    def __init__(self, path: Path | str = "artifacts/cases.db", threaded: bool = False):
+        """`threaded` allows use from other threads; the caller must then serialise access."""
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, check_same_thread=not threaded)
         self.db.executescript(SCHEMA)
 
     def _append(self, case_id: str, actor: str, kind: str, body: dict) -> None:
@@ -63,6 +64,19 @@ class Store:
             (case_id, kind),
         ).fetchone()
         return json.loads(row[0]) if row else None
+
+    def opened(self, case_id: str) -> tuple[str, str]:
+        """When the case was first investigated, and by which model most recently."""
+        first = self.db.execute(
+            "SELECT at FROM events WHERE case_id = ? AND kind = 'investigation' ORDER BY id",
+            (case_id,),
+        ).fetchone()
+        last = self.db.execute(
+            "SELECT actor FROM events WHERE case_id = ? AND kind = 'investigation' "
+            "ORDER BY id DESC",
+            (case_id,),
+        ).fetchone()
+        return first[0], last[0]
 
     def queue(self) -> list[str]:
         """Investigated cases with no human decision yet, oldest first."""

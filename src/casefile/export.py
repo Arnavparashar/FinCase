@@ -16,9 +16,12 @@ def export(store: Store) -> list[dict]:
             "GROUP BY case_id ORDER BY MIN(id)"
         )
     ]
+    opened = {case_id: store.opened(case_id) for case_id in ids}
     return [
         {
             "id": case_id,
+            "opened": opened[case_id][0],
+            "model": opened[case_id][1],
             "investigation": store.latest(case_id, "investigation"),
             "decision": store.latest(case_id, "decision"),
         }
@@ -32,6 +35,9 @@ def main() -> None:
     args = parser.parse_args()
     cases = export(Store())
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    metrics = Path("artifacts/eval_metrics.json")
+    if metrics.exists():
+        args.out.with_name("evaluation.json").write_bytes(metrics.read_bytes())
     args.out.write_text(json.dumps(cases, indent=1), encoding="utf-8")
     print(f"wrote {len(cases)} cases to {args.out}")
 

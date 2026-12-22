@@ -22,6 +22,7 @@ casefile-eval = "casefile.evals.run:main"
 casefile-golden = "casefile.evals.golden:main"
 casefile-gates = "casefile.evals.gates:main"
 casefile-export = "casefile.export:main"
+casefile-api = "casefile.api:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/casefile"]
