@@ -69,3 +69,11 @@ def test_triage_groups_bursts_and_ranks_by_expected_loss():
     cases = triage(frame)
     assert [c["alerts"] for c in cases] == [["d"], ["a", "b"], ["c"]]
     assert cases[1]["case_id"] == "b"
+
+
+def test_wrong_citation_feedback_names_the_right_evidence():
+    evidence = [Evidence("E1", "alert", {"amount": 50.5}), Evidence("E3", "velocity", {})]
+    (problem,) = check([Claim("Amount was 50.5", ("E3",))], evidence)
+    assert "appears in E1" in problem
+    (problem,) = check([Claim("Amount was 77", ("E1",))], evidence)
+    assert "appears in" not in problem

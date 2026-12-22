@@ -1,135 +1,111 @@
 import { useEffect, useState } from "react";
-import type { Case, Evidence, Verdict } from "./types";
-
-const alertOf = (c: Case) => c.investigation.evidence.find((e) => e.tool === "alert")?.data ?? {};
-
-function Value({ value }: { value: unknown }) {
-  if (Array.isArray(value)) {
-    return (
-      <ul>
-        {value.map((item, i) => (
-          <li key={i}>
-            <Value value={item} />
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  if (value !== null && typeof value === "object") {
-    return (
-      <dl>
-        {Object.entries(value).map(([key, item]) => (
-          <div key={key}>
-            <dt>{key.replaceAll("_", " ")}</dt>
-            <dd>
-              <Value value={item} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
-  return <>{String(value)}</>;
-}
-
-function Card({ item }: { item: Evidence }) {
-  return (
-    <details className="card" id={item.evidence_id} open={item.tool !== "transaction_history"}>
-      <summary>
-        <code>{item.evidence_id}</code> {item.tool.replaceAll("_", " ")}
-      </summary>
-      <Value value={item.data} />
-    </details>
-  );
-}
+import { isLive, loadCase, loadQueue, runInvestigation, sendDecision } from "./api";
+import { CaseView } from "./CaseView";
+import { Dashboard } from "./Dashboard";
+import { Queue } from "./Queue";
+import type { Alert, Case, Verdict } from "./types";
 
 export default function App() {
-  const [cases, setCases] = useState<Case[] | null>(null);
+  const [live, setLive] = useState<boolean | null>(null);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [recorded, setRecorded] = useState<Case[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [found, setFound] = useState<Case | null>(null);
+  const [page, setPage] = useState<"queue" | "evaluation">("queue");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState(0);
-  // Demo decisions stay in the browser; the real audit log is written by the CLI.
-  const [decisions, setDecisions] = useState<Record<string, Verdict>>({});
 
   useEffect(() => {
-    fetch("cases.json")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setCases)
-      .catch((e: Error) => setError(e.message));
+    isLive().then(async (value) => {
+      setLive(value);
+      try {
+        const queue = await loadQueue(value);
+        setAlerts(queue.alerts);
+        setRecorded(queue.recorded);
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
   }, []);
 
-  if (error) return <p className="note">Could not load cases: {error}</p>;
-  if (!cases) return <p className="note">Loading…</p>;
-  if (!cases.length) return <p className="note">No recorded cases yet.</p>;
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  const current = cases[selected];
-  const { investigation } = current;
-  const alert = alertOf(current);
-  const decided = decisions[current.id] ?? current.decision?.verdict;
+  const refresh = async () => setAlerts((await loadQueue(true)).alerts);
+
+  function select(id: string) {
+    setSelected(id);
+    setFound(null);
+    setError("");
+    const status = alerts.find((a) => a.case_id === id)?.status;
+    if (!live) setFound(recorded.find((c) => c.id === id) ?? null);
+    else if (status !== "new") run(async () => setFound(await loadCase(id)));
+  }
+
+  function decide(verdict: Verdict, analyst: string, comment: string) {
+    if (!found) return;
+    if (live) {
+      run(async () => {
+        setFound(await sendDecision(found.id, verdict, analyst, comment));
+        await refresh();
+      });
+      return;
+    }
+    const override = verdict !== found.investigation.verdict;
+    const updated = { ...found, decision: { verdict, override, comment } };
+    setFound(updated);
+    setRecorded(recorded.map((c) => (c.id === updated.id ? updated : c)));
+    setAlerts(alerts.map((a) => (a.case_id === updated.id ? { ...a, status: "decided" } : a)));
+  }
+
+  if (live === null) return <p className="note">Loading…</p>;
 
   return (
     <main>
       <nav aria-label="Alert queue">
         <h1>Casefile</h1>
-        <p className="note">Recorded investigations of synthetic transactions.</p>
-        {cases.map((c, i) => (
-          <button key={c.id} aria-current={i === selected} onClick={() => setSelected(i)}>
-            <span>
-              {String(alertOf(c).amount)} · {String(alertOf(c).category)}
-            </span>
-            <span className={`tag ${c.investigation.verdict}`}>
-              {c.investigation.verdict ?? "no verdict"}
-            </span>
-          </button>
-        ))}
-      </nav>
-      <section>
-        <h2>
-          {String(alert.merchant)} — {String(alert.amount)}
-        </h2>
-        <p>
-          Agent verdict:{" "}
-          <span className={`tag ${investigation.verdict}`}>{investigation.verdict ?? "none"}</span>
-          {investigation.status === "needs_human" && " · failed checks, needs a human"}
+        <p className="note">
+          {live ? "Live" : "Demo: recorded cases, decisions stay in this tab"}. Synthetic data.
         </p>
-        <ol>
-          {investigation.claims.map((claim, i) => (
-            <li key={i}>
-              {claim.text}{" "}
-              {claim.evidence_ids.map((id) => (
-                <a key={id} href={`#${id}`}>
-                  {id}
-                </a>
-              ))}
-            </li>
-          ))}
-        </ol>
-        {investigation.problems.length > 0 && (
-          <ul className="problems">
-            {investigation.problems.map((p, i) => (
-              <li key={i}>{p}</li>
-            ))}
-          </ul>
-        )}
         <div className="actions">
-          {(["fraud", "legitimate"] as const).map((v) => (
-            <button
-              key={v}
-              aria-pressed={decided === v}
-              onClick={() => setDecisions({ ...decisions, [current.id]: v })}
-            >
-              Mark {v}
+          {(["queue", "evaluation"] as const).map((p) => (
+            <button key={p} aria-pressed={page === p} onClick={() => setPage(p)}>
+              {p}
             </button>
           ))}
-          {decided && <span>Your decision: {decided} (kept in this browser tab only)</span>}
         </div>
-        <h3>Evidence</h3>
-        {investigation.evidence.map((item) => (
-          <Card key={`${current.id}-${item.evidence_id}`} item={item} />
-        ))}
-        <p className="note">
-          {investigation.calls} model calls · {investigation.tokens} tokens ·{" "}
-          {investigation.seconds.toFixed(1)} s
-        </p>
+        {page === "queue" && <Queue alerts={alerts} selected={selected} onSelect={select} />}
+      </nav>
+      <section aria-busy={busy}>
+        {error && <p className="late">{error}</p>}
+        {page === "evaluation" ? (
+          <Dashboard live={live} />
+        ) : found ? (
+          <CaseView key={found.id} found={found} onDecide={decide} />
+        ) : selected && live ? (
+          <button
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                setFound(await runInvestigation(selected));
+                await refresh();
+              })
+            }
+          >
+            {busy ? "Working…" : "Investigate this case"}
+          </button>
+        ) : (
+          <p className="note">{alerts.length ? "Select a case." : "No recorded cases yet."}</p>
+        )}
       </section>
     </main>
   );

@@ -34,6 +34,10 @@ def _numbers(value) -> list[float]:
     return []
 
 
+def _contains(known: list[float], stated: float) -> bool:
+    return any(abs(stated - value) <= 0.005 for value in known)
+
+
 def check(claims: list[Claim], evidence: list[Evidence]) -> list[str]:
     """Return one message per problem; an empty list means the note passed."""
     by_id = {item.evidence_id: item for item in evidence}
@@ -45,6 +49,10 @@ def check(claims: list[Claim], evidence: list[Evidence]) -> list[str]:
             continue
         supported = [n for i in claim.evidence_ids for n in _numbers(by_id[i].data)]
         for stated in _numbers(claim.text):
-            if not any(abs(stated - known) <= 0.005 for known in supported):
-                problems.append(f"number {stated:g} not in cited evidence: {claim.text}")
+            if _contains(supported, stated):
+                continue
+            # Say where the number is, so a rewrite can fix a wrong citation.
+            holders = [i for i, item in by_id.items() if _contains(_numbers(item.data), stated)]
+            hint = f" (it appears in {', '.join(holders)}; cite that)" if holders else ""
+            problems.append(f"number {stated:g} not in cited evidence{hint}: {claim.text}")
     return problems

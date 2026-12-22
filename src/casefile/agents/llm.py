@@ -49,7 +49,8 @@ def _as_object(text: str) -> dict | None:
 class OllamaLLM:
     """A local model served by Ollama. Nothing leaves the machine."""
 
-    def __init__(self, model: str, url: str = "http://127.0.0.1:11434"):
+    def __init__(self, model: str, url: str | None = None):
+        url = url or os.environ.get("CASEFILE_OLLAMA_URL", "http://127.0.0.1:11434")
         self.name = model
         self._url = f"{url}/api/chat"
 
