@@ -1,0 +1,19 @@
+# Full mode. Needs data/raw/*.csv and artifacts/model.pkl (from casefile-train) on the host.
+services:
+  api:
+    build: .
+    # Published on this machine only: the API has no authentication.
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      CASEFILE_LLM: ${CASEFILE_LLM:-ollama:qwen2.5:7b}
+      CASEFILE_OLLAMA_URL: http://ollama:11434
+      CASEFILE_MASK_KEY: ${CASEFILE_MASK_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./data:/app/data:ro
+      - ./artifacts:/app/artifacts
+  ollama:
+    image: ollama/ollama
+    volumes: ["ollama:/root/.ollama"]
+volumes:
+  ollama:

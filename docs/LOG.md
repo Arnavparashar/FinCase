@@ -43,3 +43,23 @@ The owner delegated the decisions for this run.
 - **Evaluation:** random sample of validation alerts. The rules verdict is "two or more rules
   fired", fixed before the first run. Unusable model output counts as wrong.
 - **Git history** rebuilt as logical commits for the new `FinCase` repository.
+
+## 2026-12-22: remaining features
+
+The owner asked for every feature to be completed before testing, with no downloads.
+
+- **Added:** Claude backend, similar-case tool, triage, traces and token cap, golden set (143
+  cases, unreviewed), behaviour probes, quality gates, calibration and triage tables, local
+  API, console (filters, SLA timers, trace, dashboard, live and demo modes), Docker files,
+  secret scan and Pages workflow, architecture and runbook.
+- **Features added to the model:** round amount, account age, age band. Validation PR-AUC
+  went from 0.964 to 0.969. Age is a protected characteristic in real lending and fraud work;
+  revisit before using anything like this on real customers.
+- **Triage finding:** ranking by expected loss was no better than ranking by probability.
+- **Golden set:** the first build had no legitimate "clear" cases because of a wrong filter.
+  Fixed.
+- **One unplanned real-model run** happened while checking the API. The note cited the wrong
+  evidence ID three times. The claim checker's feedback now says where a number is.
+- **CI** runs unit and contract tests with stand-in models. Real-model gates are run by hand.
+- **Not verified:** the Docker files (no Docker here), the Claude backend against the real
+  service, the Pages workflow.

@@ -3,8 +3,19 @@
 Fraud alerts investigated by LLM agents, approved by a human, and measured against simple
 baselines. Design: `docs/design.md`.
 
-**Status:** data check, baselines, tools, agents, approval log and evaluation harness are
-built. The API and web console are not.
+**Status:** the features are built and unit-tested. Testing with a real model, reviewing the
+golden labels and publishing the demo are still to do.
+
+## Results so far
+
+Validation period, 20 alerts a day ([details](docs/baselines.md)):
+
+| System | PR-AUC | Frauds caught | Alerts that were fraud |
+|---|---|---|---|
+| Rules | 0.316 | 47.7% | 32.1% |
+| LightGBM | 0.969 | 87.4% | 58.9% |
+
+The data is synthetic. No agent results are reported yet.
 
 ## Flow
 
@@ -28,16 +39,14 @@ flowchart LR
     L --> M[(Audit log)]
 ```
 
-| Step | Command or module | Output |
+| Step | Command | Output |
 |---|---|---|
-| 1. Check the data | `casefile-data-check` | `docs/data.md` |
-| 2. Train and compare baselines | `casefile-train` | `docs/baselines.md`, `artifacts/model.pkl` |
-| 3. Gather evidence for one alert | `casefile-case` | score, drivers and evidence with IDs |
-| 4. Investigate alerts | `casefile investigate --limit 5` | verdict and cited note |
-| 5. Approve or override | `casefile queue`, `show`, `decide` | append-only audit log |
-| 6. Evaluate | `casefile-eval` | `docs/evaluation.md` |
-
-Steps 4 to 6 need [Ollama](https://ollama.com) with `ollama pull qwen2.5:7b`.
+| Check the data | `casefile-data-check` | `docs/data.md` |
+| Train, compare, calibrate | `casefile-train` | `docs/baselines.md` |
+| Evidence for one alert | `casefile-case` | score, drivers, evidence |
+| Investigate and decide | `casefile investigate`, `queue`, `show`, `decide` | audit log |
+| Console | `casefile-api` | http://127.0.0.1:8000 |
+| Evaluate and gate | `casefile-golden`, `casefile-eval`, `casefile-gates` | `docs/evaluation.md` |
 
 ## Setup (PowerShell)
 
@@ -49,15 +58,11 @@ pytest
 ruff check .
 ```
 
-## Data
+Download the Kaggle dataset `kartik2112/fraud-detection` into `data/raw/` (never committed).
+The test period is kept for final reporting only. Full instructions: [runbook](docs/runbook.md).
 
-Download the Kaggle dataset `kartik2112/fraud-detection` and put `fraudTrain.csv` and
-`fraudTest.csv` in `data/raw/`. Nothing under `data/` is committed.
+## Documents
 
-The test period is kept for final reporting only.
-
-## Records
-
-- `docs/LOG.md`: what changed and why
-- `docs/decisions/`: major design choices
-- `docs/research.md`: similar projects
+- [Architecture](docs/architecture.md), and how it differs from the [design](docs/design.md)
+- [Decisions](docs/decisions/) and [build log](docs/LOG.md)
+- [Similar projects](docs/research.md)
