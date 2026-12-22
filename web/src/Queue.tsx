@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { money } from "./format";
 import type { Alert } from "./types";
 
 const SLA_HOURS = 24;
@@ -62,22 +63,30 @@ export function Queue(props: {
           />
         </label>
       </div>
-      <p className="note">
-        {shown.length} of {props.alerts.length} cases
+      <p className="note count">
+        {shown.length} of {props.alerts.length} cases, by expected loss
       </p>
-      {shown.map((a) => (
-        <button
-          key={a.case_id}
-          className="row"
-          aria-current={a.case_id === props.selected}
-          onClick={() => props.onSelect(a.case_id)}
-        >
-          <strong>{a.amount.toFixed(2)}</strong>
-          <span>{Math.round(a.probability * 100)}% risk</span>
-          <span className="note">{a.status.replaceAll("_", " ")}</span>
-          <Sla alert={a} />
-        </button>
-      ))}
+      <div className="list">
+        {shown.map((a) => (
+          <button
+            key={a.case_id}
+            className="row"
+            aria-current={a.case_id === props.selected}
+            onClick={() => props.onSelect(a.case_id)}
+          >
+            <strong>{money(a.amount)}</strong>
+            <span className={`pill ${a.status}`}>{a.status.replaceAll("_", " ")}</span>
+            <span className="note">
+              {a.alerts.length} {a.alerts.length === 1 ? "alert" : "alerts"} ·{" "}
+              {Math.round(a.probability * 100)}% risk
+            </span>
+            <Sla alert={a} />
+            <span className="meter" aria-hidden>
+              <i style={{ width: `${a.probability * 100}%` }} />
+            </span>
+          </button>
+        ))}
+      </div>
     </>
   );
 }

@@ -63,3 +63,10 @@ The owner asked for every feature to be completed before testing, with no downlo
 - **CI** runs unit and contract tests with stand-in models. Real-model gates are run by hand.
 - **Not verified:** the Docker files (no Docker here), the Claude backend against the real
   service, the Pages workflow.
+
+## 2026-12-23: console redesign
+
+- First look in a browser found three faults: the SLA timer counted from the transaction date,
+  the whole page scrolled with the queue, and a case's grouped total was unexplained.
+- Fixed, and laid out as an analyst screen: top bar, independent panes, summary figures,
+  evidence beside the note. Checked at desktop width only.

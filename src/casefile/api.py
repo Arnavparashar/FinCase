@@ -50,10 +50,11 @@ class App:
         for case in self.queue[:200]:
             found = self.store.latest(case["case_id"], "investigation")
             decision = self.store.latest(case["case_id"], "decision")
-            status = "new"
+            status, opened = "new", case["opened"]
             if found:
                 status = "decided" if decision else found["status"]
-            out.append({**case, "status": status})
+                opened = self.store.opened(case["case_id"])[0]
+            out.append({**case, "status": status, "opened": opened})
         return out
 
     def case(self, case_id: str) -> dict:

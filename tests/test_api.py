@@ -50,6 +50,8 @@ def test_queue_investigate_and_decide(server):
     status, body = call(f"{case_url}/investigate", {})
     case = json.loads(body)
     assert status == 200 and case["investigation"]["steps"] and case["opened"]
+    listed = json.loads(call(f"{server}/alerts")[1])[0]
+    assert listed["opened"] == case["opened"]  # the SLA clock, not the transaction date
 
     assert call(f"{case_url}/decision", {"verdict": "fraud"})[0] == 400
     status, body = call(f"{case_url}/decision", {"verdict": "legitimate", "analyst": "a"})

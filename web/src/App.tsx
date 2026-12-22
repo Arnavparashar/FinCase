@@ -69,44 +69,66 @@ export default function App() {
 
   if (live === null) return <p className="note">Loading…</p>;
 
+  const waiting = alerts.filter((a) => a.status !== "decided" && a.status !== "new").length;
+
   return (
-    <main>
-      <nav aria-label="Alert queue">
+    <div className="app">
+      <header>
         <h1>Casefile</h1>
-        <p className="note">
-          {live ? "Live" : "Demo: recorded cases, decisions stay in this tab"}. Synthetic data.
-        </p>
-        <div className="actions">
-          {(["queue", "evaluation"] as const).map((p) => (
-            <button key={p} aria-pressed={page === p} onClick={() => setPage(p)}>
-              {p}
+        <div className="tabs" role="tablist">
+          {(["queue", "evaluation"] as const).map((name) => (
+            <button key={name} role="tab" aria-selected={page === name} onClick={() => setPage(name)}>
+              {name}
             </button>
           ))}
         </div>
-        {page === "queue" && <Queue alerts={alerts} selected={selected} onSelect={select} />}
-      </nav>
-      <section aria-busy={busy}>
-        {error && <p className="late">{error}</p>}
-        {page === "evaluation" ? (
-          <Dashboard live={live} />
-        ) : found ? (
-          <CaseView key={found.id} found={found} onDecide={decide} />
-        ) : selected && live ? (
-          <button
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                setFound(await runInvestigation(selected));
-                await refresh();
-              })
-            }
-          >
-            {busy ? "Working…" : "Investigate this case"}
-          </button>
-        ) : (
-          <p className="note">{alerts.length ? "Select a case." : "No recorded cases yet."}</p>
+        <span className="note">
+          {live ? "Live" : "Demo: recorded cases, decisions stay in this tab"} · synthetic data
+        </span>
+      </header>
+      <div className={page === "queue" ? "body" : "body single"}>
+        {page === "queue" && (
+          <aside aria-label="Alert queue">
+            <Queue alerts={alerts} selected={selected} onSelect={select} />
+          </aside>
         )}
-      </section>
-    </main>
+        <section aria-busy={busy}>
+          {error && <p className="late">{error}</p>}
+          {page === "evaluation" ? (
+            <Dashboard live={live} />
+          ) : found ? (
+            <CaseView
+              key={found.id}
+              found={found}
+              queued={alerts.find((a) => a.case_id === found.id)}
+              onDecide={decide}
+            />
+          ) : selected && live ? (
+            <div className="empty">
+              <p className="note">This case has not been investigated yet.</p>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    setFound(await runInvestigation(selected));
+                    await refresh();
+                  })
+                }
+              >
+                {busy ? "Agents are working…" : "Investigate this case"}
+              </button>
+            </div>
+          ) : (
+            <div className="empty">
+              <h2>{alerts.length ? "Select a case" : "No recorded cases yet"}</h2>
+              <p className="note">
+                {alerts.length} open cases · {waiting} awaiting your decision
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
   );
 }
