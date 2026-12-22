@@ -1,0 +1,73 @@
+"""Cases and an append-only audit log in SQLite.
+
+A case's decision is whatever the latest human event says; nothing is ever edited.
+"""
+
+import json
+import sqlite3
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from casefile.agents.graph import Result
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
+BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
+BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END;
+"""
+
+
+class Store:
+    def __init__(self, path: Path | str = "artifacts/cases.db"):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.executescript(SCHEMA)
+
+    def _append(self, case_id: str, actor: str, kind: str, body: dict) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO events (at, case_id, actor, kind, body) VALUES (?, ?, ?, ?, ?)",
+                (datetime.now(UTC).isoformat(), case_id, actor, kind, json.dumps(body)),
+            )
+
+    def record_investigation(self, case_id: str, model: str, result: Result) -> None:
+        self._append(case_id, model, "investigation", asdict(result))
+
+    def record_decision(self, case_id: str, analyst: str, verdict: str, comment: str) -> None:
+        if self.latest(case_id, "investigation") is None:
+            raise KeyError(f"no investigation for case {case_id}")
+        if verdict not in ("fraud", "legitimate"):
+            raise ValueError("verdict must be 'fraud' or 'legitimate'")
+        proposed = self.latest(case_id, "investigation")["verdict"]
+        self._append(
+            case_id,
+            analyst,
+            "decision",
+            {"verdict": verdict, "override": verdict != proposed, "comment": comment},
+        )
+
+    def latest(self, case_id: str, kind: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT body FROM events WHERE case_id = ? AND kind = ? ORDER BY id DESC LIMIT 1",
+            (case_id, kind),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def queue(self) -> list[str]:
+        """Investigated cases with no human decision yet, oldest first."""
+        rows = self.db.execute(
+            "SELECT case_id FROM events WHERE kind = 'investigation' AND case_id NOT IN "
+            "(SELECT case_id FROM events WHERE kind = 'decision') GROUP BY case_id ORDER BY MIN(id)"
+        )
+        return [row[0] for row in rows]
