@@ -1,201 +1,371 @@
-import { useState } from "react";
-import { money } from "./format";
-import type { Alert, Case, Evidence, Verdict } from "./types";
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { Chart } from "./Chart.tsx";
+import { clock, count, day, money, risk, words } from "./format.ts";
+import { bars, drivers, evidence, facts, headline, inRupees, lead, timeLeft } from "./insight.ts";
+import type { Alert, Case, Verdict } from "./types.ts";
 
-function Value({ value }: { value: unknown }) {
-  if (Array.isArray(value)) {
-    return (
-      <ul>
-        {value.map((item, i) => (
-          <li key={i}>
-            <Value value={item} />
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  if (value !== null && typeof value === "object") {
-    return (
-      <dl>
-        {Object.entries(value).map(([key, item]) => (
-          <div key={key}>
-            <dt>{key.replaceAll("_", " ")}</dt>
-            <dd>
-              <Value value={item} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    );
-  }
-  return <>{String(value)}</>;
-}
-
-function Card({ item }: { item: Evidence }) {
+export function Strip(props: { alert: Alert; found: Case | null; onNext: (() => void) | null }) {
+  const { alert, found } = props;
+  const merchant = found && evidence(found, "alert")?.merchant;
+  const left =
+    alert.status === "new" || alert.status === "decided" ? null : timeLeft(alert.opened, Date.now());
   return (
-    <details className="card" id={item.evidence_id} open={item.tool !== "transaction_history"}>
-      <summary>
-        <code>{item.evidence_id}</code> {item.tool.replaceAll("_", " ")}
-      </summary>
-      <Value value={item.data} />
-    </details>
+    <div className="strip">
+      <div className="first">
+        <span className="label">Case</span>
+        <b title={merchant ? String(merchant) : undefined}>
+          {merchant ? String(merchant) : alert.case_id.slice(0, 8)}
+        </b>
+      </div>
+      <div>
+        <span className="label">At risk</span>
+        <b>{money(alert.amount)}</b>
+      </div>
+      <div className="extra">
+        <span className="label">Payments</span>
+        <b>{alert.alerts.length}</b>
+      </div>
+      <div className="extra">
+        <span className="label">Model risk</span>
+        <b>{risk(alert.probability)}</b>
+      </div>
+      {left && (
+        <div>
+          <span className="label">Time left</span>
+          <b className={left.late ? "late" : undefined}>{left.text}</b>
+        </div>
+      )}
+      {props.onNext && (
+        <button className="pill" onClick={props.onNext}>
+          Next case
+        </button>
+      )}
+    </div>
   );
 }
 
-function Trace({ found }: { found: Case }) {
-  const { steps, tokens, seconds, cost_usd } = found.investigation;
+/** A case the agents have not looked at yet. */
+export function NewCase(props: {
+  alert: Alert;
+  headingRef?: Ref<HTMLHeadingElement>;
+  running: boolean;
+  blocked: boolean;
+  seconds: number;
+  error: ReactNode;
+  onInvestigate: () => void;
+}) {
+  const { alert, running, seconds } = props;
+  const minutes = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <section className="card notice">
+      <h1 ref={props.headingRef} tabIndex={-1}>
+        Not checked yet<em>.</em>
+      </h1>
+      <p className="lead">
+        <b>{money(alert.amount)}</b> across {count(alert.alerts.length, "flagged payment")} on one
+        card. The fraud model puts the risk at <b>{risk(alert.probability).toLowerCase()}</b>.
+      </p>
+      <div className="actions">
+        <button
+          className="pill primary"
+          disabled={running || props.blocked}
+          onClick={props.onInvestigate}
+        >
+          {running ? `Investigating ${minutes}` : "Investigate"}
+        </button>
+      </div>
+      <p className="muted" role="status">
+        {running
+          ? "The assistant is gathering evidence and writing a note. This can take a few minutes."
+          : props.blocked
+            ? "Another investigation is running. This one can start when it finishes."
+            : "The assistant gathers the evidence and suggests a verdict. You decide."}
+      </p>
+      {props.error}
+    </section>
+  );
+}
+
+const OPPOSITE: Record<Verdict, Verdict> = { fraud: "legitimate", legitimate: "fraud" };
+const ASK: Record<Verdict, string> = { fraud: "Confirm fraud", legitimate: "Confirm legitimate" };
+const DISAGREE: Record<Verdict, string> = { fraud: "It's fraud", legitimate: "It's legitimate" };
+
+function Decide(props: {
+  suggested: Verdict | null;
+  saving: boolean;
+  onDecide: (verdict: Verdict, analyst: string, comment: string) => void;
+  analyst: string;
+  onAnalyst: (name: string) => void;
+}) {
+  const [comment, setComment] = useState("");
+  const [missing, setMissing] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const id = useId();
+
+  function submit(verdict: Verdict) {
+    if (!props.analyst.trim()) {
+      setMissing(true);
+      field.current?.focus();
+      return;
+    }
+    props.onDecide(verdict, props.analyst.trim(), comment.trim());
+  }
+
+  const first = props.suggested ?? "fraud";
   return (
     <>
-      <p className="note">
-        {found.model} · {steps.length} model calls · {tokens} tokens · {seconds.toFixed(1)} s · $
-        {cost_usd.toFixed(5)}
-      </p>
-      {steps.map((step, i) => (
-        <details className="card" key={i}>
-          <summary>
-            {i + 1}. {step.step} · {step.tokens} tokens · {step.seconds.toFixed(1)} s
-          </summary>
-          <pre>{JSON.stringify(step.output, null, 2)}</pre>
-        </details>
-      ))}
+      <div className="actions">
+        <button
+          className={props.suggested ? "pill primary" : "pill"}
+          disabled={props.saving}
+          onClick={() => submit(first)}
+        >
+          {props.saving ? "Saving" : props.suggested ? ASK[first] : DISAGREE.fraud}
+        </button>
+        <button className="pill" disabled={props.saving} onClick={() => submit(OPPOSITE[first])}>
+          {DISAGREE[OPPOSITE[first]]}
+        </button>
+      </div>
+      <div className="sign">
+        <label htmlFor={`${id}-name`}>Your name</label>
+        <input
+          id={`${id}-name`}
+          ref={field}
+          value={props.analyst}
+          maxLength={80}
+          autoComplete="name"
+          aria-invalid={missing || undefined}
+          aria-describedby={missing ? `${id}-missing` : undefined}
+          onChange={(e) => {
+            props.onAnalyst(e.target.value);
+            setMissing(false);
+          }}
+        />
+        {missing && (
+          <span className="late" id={`${id}-missing`} role="alert">
+            Add your name. It's recorded with the decision.
+          </span>
+        )}
+      </div>
+      <details className="plain">
+        <summary>Add a comment</summary>
+        <label className="visually-hidden" htmlFor={`${id}-comment`}>
+          Comment
+        </label>
+        <textarea
+          id={`${id}-comment`}
+          rows={3}
+          maxLength={2000}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+        />
+      </details>
     </>
   );
 }
 
 export function CaseView(props: {
   found: Case;
-  queued?: Alert;
+  live: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
+  saving: boolean;
+  error: ReactNode;
+  analyst: string;
+  onAnalyst: (name: string) => void;
   onDecide: (verdict: Verdict, analyst: string, comment: string) => void;
+  onNext: (() => void) | null;
 }) {
   const { found } = props;
   const { investigation, decision } = found;
-  const [tab, setTab] = useState<"note" | "trace">("note");
-  const [analyst, setAnalyst] = useState("analyst");
-  const [comment, setComment] = useState("");
-  const alert = investigation.evidence.find((e) => e.tool === "alert")?.data ?? {};
+  const [changing, setChanging] = useState(false);
+  const chart = bars(found);
+  const reasons = facts(found);
+  const why = drivers(found);
+  const failed = investigation.status === "needs_human";
   const review = investigation.steps.filter((s) => s.step === "review").at(-1)?.output as
     | { approved?: boolean }
+    | null
     | undefined;
-
-  const probability = investigation.evidence.find((e) => e.tool === "model_explanation")?.data
-    .fraud_probability;
-  const grouped = props.queued?.alerts.length ?? 1;
+  const settled = decision && !changing;
 
   return (
     <>
-      <h2>{String(alert.merchant)}</h2>
-      <p className="note">
-        {String(alert.card)} · {String(alert.category).replaceAll("_", " ")} · {String(alert.time)}
-        {grouped > 1 &&
-          ` · lead alert of ${grouped} on this card, ${money(props.queued!.amount)} in total`}
-      </p>
-      <div className="stats">
-        <div className="stat">
-          <span className="note">This transaction</span>
-          <b>{money(Number(alert.amount))}</b>
-        </div>
-        <div className="stat">
-          <span className="note">Model risk</span>
-          <b>{probability === undefined ? "hidden" : `${Math.round(Number(probability) * 100)}%`}</b>
-        </div>
-        <div className="stat">
-          <span className="note">Agent verdict</span>
-          <b className={investigation.verdict === "fraud" ? "late" : undefined}>
-            {investigation.verdict ?? "none"}
-          </b>
-        </div>
-        <div className="stat">
-          <span className="note">Checks</span>
-          <b className={investigation.status === "needs_human" ? "late" : undefined}>
-            {investigation.status === "needs_human" ? "Failed" : "Passed"}
-          </b>
-          <span className="note">
-            {review ? (review.approved ? "reviewer approved" : "reviewer objected") : "not reviewed"}
-          </span>
-        </div>
-      </div>
-      <div className="tabs" role="tablist">
-        {(["note", "trace"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-            {t === "note" ? "Case note" : "Agent trace"}
-          </button>
-        ))}
-      </div>
-      {tab === "trace" ? (
-        <div className="stack">
-          <Trace found={found} />
-        </div>
-      ) : (
-        <div className="columns">
-          <div className="stack">
-            <div className="card">
-              <h3>Case note</h3>
-              <ol>
-                {investigation.claims.map((claim, i) => (
-                  <li key={i}>
-                    {claim.text}{" "}
-                    {claim.evidence_ids.map((id) => (
-                      <a key={id} href={`#${id}`}>
-                        {id}
-                      </a>
-                    ))}
-                  </li>
-                ))}
-              </ol>
-            </div>
-            {investigation.problems.length > 0 && (
-              <details className="card late">
-                <summary>Why the checks failed ({investigation.problems.length})</summary>
-                <ul>
-                  {investigation.problems.map((p, i) => (
-                    <li key={i}>{p}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <div className="card stack">
-              <h3>Your decision</h3>
-              <label>
-                Analyst
-                <input value={analyst} onChange={(e) => setAnalyst(e.target.value)} />
-              </label>
-              <label>
-                Comment
-                <textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-              </label>
+      <section className="card hero">
+        <div>
+          <h1 ref={props.headingRef} tabIndex={-1}>
+            {settled
+              ? decision.verdict === "fraud"
+                ? "Marked as fraud"
+                : "Marked legitimate"
+              : headline(investigation.verdict)}
+            <em>.</em>
+          </h1>
+          <p className="lead">{lead(found)}</p>
+          {settled ? (
+            <>
+              <p className="hint ok" role="status">
+                {!investigation.verdict
+                  ? "Saved."
+                  : decision.override
+                  ? "Saved. You disagreed with the assistant."
+                  : "Saved. You agreed with the assistant."}
+                {!props.live && " In this demo it's kept in this tab only."}
+              </p>
+              {decision.comment && <blockquote>{decision.comment}</blockquote>}
               <div className="actions">
-                {investigation.verdict && (
-                  <button
-                    className="primary"
-                    onClick={() => props.onDecide(investigation.verdict!, analyst, comment)}
-                  >
-                    Approve: {investigation.verdict}
+                {props.onNext && (
+                  <button className="pill primary" onClick={props.onNext}>
+                    Next case
                   </button>
                 )}
-                {(["fraud", "legitimate"] as const)
-                  .filter((v) => v !== investigation.verdict)
-                  .map((v) => (
-                    <button key={v} onClick={() => props.onDecide(v, analyst, comment)}>
-                      {investigation.verdict ? "Override" : "Decide"}: {v}
-                    </button>
-                  ))}
+                <button className="pill" onClick={() => setChanging(true)}>
+                  Change decision
+                </button>
               </div>
-              {decision && (
-                <p>
-                  Recorded: <span className={`pill ${decision.verdict}`}>{decision.verdict}</span>
-                  {decision.override && " (override)"} {decision.comment}
+            </>
+          ) : (
+            <>
+              {failed && (
+                <p className="hint">
+                  {investigation.verdict
+                    ? "The assistant's note didn't pass its checks. Judge from the numbers."
+                    : "The assistant couldn't reach a verdict. Judge from the numbers."}
                 </p>
               )}
-            </div>
-          </div>
-          <div className="stack">
-            <h3>Evidence</h3>
-            {investigation.evidence.map((item) => (
-              <Card key={item.evidence_id} item={item} />
-            ))}
-          </div>
+              <Decide
+                suggested={investigation.verdict}
+                saving={props.saving}
+                analyst={props.analyst}
+                onAnalyst={props.onAnalyst}
+                onDecide={(verdict, analyst, comment) => {
+                  setChanging(false);
+                  props.onDecide(verdict, analyst, comment);
+                }}
+              />
+            </>
+          )}
+          {props.error}
         </div>
-      )}
+        <Chart {...chart} />
+      </section>
+
+      <section className="card">
+        <h2 className="step">
+          <i aria-hidden="true">1</i>The evidence
+        </h2>
+        {reasons.length ? (
+          <dl className="stats">
+            {reasons.map((f) => (
+              <div className="stat" key={f.label}>
+                <dt className="label">{f.label}</dt>
+                <dd>
+                  <strong>{f.value}</strong>
+                  <span className="muted">{f.detail}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="muted">The assistant gathered no figures for this case.</p>
+        )}
+
+        <details open={!failed}>
+          <summary>The assistant's note{failed && " (didn't pass its checks)"}</summary>
+          {investigation.claims.length ? (
+            <ul>
+              {investigation.claims.map((claim, i) => (
+                <li key={i}>
+                  {inRupees(claim.text)}{" "}
+                  <span className="muted mono">{claim.evidence_ids.join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">It didn't produce a usable note.</p>
+          )}
+          {investigation.problems.length > 0 && (
+            <>
+              <h3>What failed</h3>
+              <ul className="late">
+                {investigation.problems.map((p, i) => (
+                  <li key={i}>{inRupees(p)}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <p className="muted">
+            {review
+              ? review.approved
+                ? "A second assistant reviewed it and agreed."
+                : "A second assistant reviewed it and objected."
+              : "It wasn't reviewed by the second assistant."}
+          </p>
+        </details>
+
+        {chart.bars.length > 1 && (
+          <details>
+            <summary>Recent payments</summary>
+            <div className="scroll" tabIndex={0} role="group" aria-label="Recent payments table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Merchant</th>
+                    <th className="right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {chart.bars.toReversed().map((b, i) => (
+                    <tr key={i}>
+                      <td>
+                        {day(b.time)} {clock(b.time)}
+                      </td>
+                      <td>
+                        {b.merchant}
+                        {b.current && <span className="muted"> (this payment)</span>}
+                      </td>
+                      <td className="right mono">{money(b.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+
+        <details>
+          <summary>Advanced</summary>
+          {why.length > 0 && (
+            <>
+              <h3>What moved the fraud model most</h3>
+              <ul>
+                {why.map((d) => (
+                  <li key={d.name}>
+                    {d.name} <span className="muted">{d.raises ? "raised" : "lowered"} the risk</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <h3>What the assistant did</h3>
+          <p className="muted">
+            {found.model} · {count(investigation.steps.length, "step")} ·{" "}
+            {investigation.seconds.toFixed(0)} s · {count(investigation.tokens, "token")} · US$
+            {investigation.cost_usd.toFixed(4)}
+          </p>
+          {investigation.steps.map((step, i) => (
+            <details className="nested" key={i}>
+              <summary>
+                {i + 1}. {words(step.step)}{" "}
+                <span className="muted">{step.seconds.toFixed(1)} s</span>
+              </summary>
+              <pre tabIndex={0}>{JSON.stringify(step.output, null, 2)}</pre>
+            </details>
+          ))}
+          <h3>Case ID</h3>
+          <p className="mono">{found.id}</p>
+        </details>
+      </section>
     </>
   );
 }

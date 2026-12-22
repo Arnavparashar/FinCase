@@ -19,7 +19,8 @@ casefile-eval              # compare systems, writes docs/evaluation.md
 casefile-api               # console on http://127.0.0.1:8000
 ```
 
-Run `pytest` and `ruff check .` before calling a change done.
+Run `pytest` and `ruff check .` before calling a change done. For `web/`, also run
+`npm test` and `npm run build`.
 
 ## Layout
 
@@ -28,7 +29,7 @@ Run `pytest` and `ruff check .` before calling a change done.
 - `src/casefile/model/`: baselines and metrics
 - `src/casefile/agents/`: LLM gateway and investigator graph
 - `src/casefile/evals/`: golden set, probes, gates
-- `src/casefile/api.py`, `web/`: console API and React app (`npm run build` in `web/`)
+- `src/casefile/api.py`, `web/`: console API and React app (`npm test`, `npm run build` in `web/`)
 - `tests/`: unit tests on made-up rows
 - `docs/decisions/`: one short record per major design choice
 

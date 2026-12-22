@@ -70,3 +70,19 @@ The owner asked for every feature to be completed before testing, with no downlo
   the whole page scrolled with the queue, and a case's grouped total was unexplained.
 - Fixed, and laid out as an analyst screen: top bar, independent panes, summary figures,
   evidence beside the note. Checked at desktop width only.
+
+## 2026-12-23: console rebuilt on the owner's design
+
+- **Look:** theme taken from the owner's Headroom site, with Casefile's own logo. All colours,
+  fonts and sizes are in `web/src/tokens.css`.
+- **Pages:** Cases, Quality and Method. The verdict comes first, with one main action. The open
+  page, case, search and filters are kept in the address.
+- **Rupees:** amounts show a rupee sign without conversion. The Method page and footer say so.
+  The agent trace keeps the original text.
+- **Risk** reads "Over 99%" where the model rounds to 100%.
+- **Tests:** `npm test` covers logic and each screen's states, with no new package. It also
+  fails if the Quality page and `docs/baselines.md` disagree. CI runs it.
+- **Checked in Chrome** at desktop, 768 and 360 px: no sideways scroll, text contrast of 4.5:1
+  or more, search by keyboard, Back button, and failure messages using faked replies.
+- **Known gaps:** the queue API returns the top 200 cases only. The theme's own fonts are not
+  bundled, so a system font shows unless they are installed. No agent evaluation has been run.

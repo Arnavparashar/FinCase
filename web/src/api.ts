@@ -1,37 +1,45 @@
 // Two modes: "live" talks to casefile-api; "demo" reads recorded files and keeps
 // decisions in the browser tab.
-import type { Alert, Case, Evaluation } from "./types";
+import type { Alert, Case, Evaluation, Verdict } from "./types.ts";
 
-async function get<T>(url: string): Promise<T> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  return (await response.json()) as T;
+export class ApiError extends Error {
+  status: number; // 0 when the server could not be reached
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 
-async function post<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new ApiError(0, "no response");
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new ApiError(response.status, data?.error ?? response.statusText);
+  if (data === null) throw new ApiError(response.status, "unreadable reply");
+  return data as T;
+}
+
+const post = <T>(url: string, body: unknown) =>
+  request<T>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
-  return data as T;
-}
 
-export async function isLive(): Promise<boolean> {
-  try {
-    return (await get<{ status: string }>("health")).status === "ok";
-  } catch {
-    return false;
-  }
-}
+export const isLive = () =>
+  request<{ status?: string }>("health").then(
+    (health) => health.status === "ok",
+    () => false,
+  );
 
-function alertFrom(c: Case): Alert {
-  const alert = c.investigation.evidence.find((e) => e.tool === "alert")?.data ?? {};
-  const model = c.investigation.evidence.find((e) => e.tool === "model_explanation")?.data ?? {};
-  const amount = Number(alert.amount ?? 0);
-  const probability = Number(model.fraud_probability ?? 0);
+export function alertFrom(c: Case): Alert {
+  const data = (tool: string) => c.investigation.evidence.find((e) => e.tool === tool)?.data ?? {};
+  const amount = Number(data("alert").amount ?? 0);
+  const probability = Number(data("model_explanation").fraud_probability ?? 0);
   return {
     case_id: c.id,
     alerts: [c.id],
@@ -44,15 +52,20 @@ function alertFrom(c: Case): Alert {
 }
 
 export async function loadQueue(live: boolean): Promise<{ alerts: Alert[]; recorded: Case[] }> {
-  if (live) return { alerts: await get<Alert[]>("alerts"), recorded: [] };
-  const recorded = await get<Case[]>("cases.json");
+  if (live) return { alerts: await request<Alert[]>("alerts"), recorded: [] };
+  const recorded = await request<Case[]>("cases.json");
   return { alerts: recorded.map(alertFrom), recorded };
 }
 
-export const loadCase = (id: string) => get<Case>(`cases/${id}`);
-export const runInvestigation = (id: string) => post<Case>(`cases/${id}/investigate`, {});
-export const sendDecision = (id: string, verdict: string, analyst: string, comment: string) =>
-  post<Case>(`cases/${id}/decision`, { verdict, analyst, comment });
+export const loadCase = (id: string) => request<Case>(`cases/${encodeURIComponent(id)}`);
+export const runInvestigation = (id: string) =>
+  post<Case>(`cases/${encodeURIComponent(id)}/investigate`, {});
+export const sendDecision = (id: string, verdict: Verdict, analyst: string, comment: string) =>
+  post<Case>(`cases/${encodeURIComponent(id)}/decision`, { verdict, analyst, comment });
 
+/** Null when no evaluation has been run yet. */
 export const loadEvaluation = (live: boolean) =>
-  get<Evaluation>(live ? "evals/latest" : "evaluation.json");
+  request<Evaluation>(live ? "evals/latest" : "evaluation.json").catch((error: ApiError) => {
+    if (error.status === 404) return null;
+    throw error;
+  });
