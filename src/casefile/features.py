@@ -19,9 +19,7 @@ def _card_features(card: pd.DataFrame) -> pd.DataFrame:
 
     totals = np.concatenate([[0.0], np.cumsum(amt)])
     has_history = prior > 0
-    prior_mean = np.divide(
-        totals[prior], prior, out=np.full(len(card), np.nan), where=has_history
-    )
+    prior_mean = np.divide(totals[prior], prior, out=np.full(len(card), np.nan), where=has_history)
     since = (ts - ts[np.maximum(prior - 1, 0)]) / np.timedelta64(1, "h")
 
     return pd.DataFrame(

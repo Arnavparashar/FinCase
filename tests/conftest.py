@@ -12,9 +12,7 @@ def raw_rows() -> pd.DataFrame:
     return pd.DataFrame(
         {
             "trans_num": [f"t{i:03d}" for i in range(n)],
-            "trans_date_trans_time": [
-                str(start + pd.Timedelta(hours=7 * i)) for i in range(n)
-            ],
+            "trans_date_trans_time": [str(start + pd.Timedelta(hours=7 * i)) for i in range(n)],
             "cc_num": [f"00{i % 3}" for i in range(n)],
             "merchant": [f"fraud_shop{i % 5}" for i in range(n)],
             "category": [("travel", "grocery")[i % 2] for i in range(n)],
