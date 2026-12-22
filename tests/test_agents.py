@@ -5,7 +5,7 @@ import pytest
 from casefile.agents.graph import MAX_ROUNDS, investigate, render
 from casefile.agents.llm import Reply
 from casefile.data.load import load_transactions
-from casefile.evaluate import summarise, wilson
+from casefile.evals.run import summarise, wilson
 from casefile.store import Store
 from casefile.tools import Evidence, Toolbox
 

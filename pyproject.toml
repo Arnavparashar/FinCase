@@ -18,7 +18,9 @@ casefile-data-check = "casefile.data.check:main"
 casefile-train = "casefile.model.train:main"
 casefile-case = "casefile.case:main"
 casefile = "casefile.cli:main"
-casefile-eval = "casefile.evaluate:main"
+casefile-eval = "casefile.evals.run:main"
+casefile-golden = "casefile.evals.golden:main"
+casefile-gates = "casefile.evals.gates:main"
 casefile-export = "casefile.export:main"
 
 [tool.hatch.build.targets.wheel]

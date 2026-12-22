@@ -20,6 +20,7 @@ from casefile.model.metrics import (
 )
 from casefile.model.rules import rule_score
 from casefile.model.stats import Isotonic, brier
+from casefile.triage import triage
 
 
 @dataclass
@@ -72,6 +73,49 @@ def fit(features: pd.DataFrame, frame: pd.DataFrame, calibration_share: float = 
     return model
 
 
+def calibration_table(probability: np.ndarray, label: np.ndarray) -> list[str]:
+    """Predicted against observed fraud rate, by probability band."""
+    lines = ["", "## Calibration", "", "| Predicted band | Rows | Mean predicted | Observed |"]
+    lines.append("|---|---|---|---|")
+    edges = [0.0, 0.01, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0 + 1e-9]
+    for low, high in zip(edges, edges[1:], strict=False):
+        band = (probability >= low) & (probability < high)
+        if band.any():
+            lines.append(
+                f"| {low:.2f} to {min(high, 1):.2f} | {int(band.sum()):,} |"
+                f" {probability[band].mean():.3f} | {label[band].mean():.3f} |"
+            )
+    return lines
+
+
+def triage_table(scored: pd.DataFrame, probability: np.ndarray) -> list[str]:
+    """Fraud money reached when an analyst works the top N cases of each day."""
+    frame = scored.assign(probability=probability)
+    flagged = frame[alerts(scored["score"].to_numpy(), scored["ts"], 20)]
+    days = flagged["ts"].dt.normalize()
+    total = float(flagged.loc[flagged["is_fraud"] == 1, "amt"].sum())
+    lines = [
+        "",
+        "## Triage ranking",
+        "",
+        "Share of alerted fraud money in the first N cases per day.",
+    ]
+    lines += ["", "| Cases per day | By expected loss | By probability |", "|---|---|---|"]
+    ranked: dict[str, list] = {"loss": [], "probability": []}
+    amounts = dict(zip(flagged["trans_num"], flagged["amt"] * flagged["is_fraud"], strict=True))
+    for _, day in flagged.groupby(days):
+        cases = triage(day)
+        ranked["loss"].append(cases)
+        ranked["probability"].append(sorted(cases, key=lambda c: -c["probability"]))
+    for top in (3, 5, 10):
+        shares = [
+            sum(amounts[t] for day in ranked[key] for c in day[:top] for t in c["alerts"]) / total
+            for key in ("loss", "probability")
+        ]
+        lines.append(f"| {top} | {shares[0]:.3f} | {shares[1]:.3f} |")
+    return lines
+
+
 def report(
     results: dict[str, dict], gain: dict, error: float, budget: int, rows: int, frauds: int
 ) -> str:
@@ -110,9 +154,12 @@ def main() -> None:
     parser.add_argument("--raw", type=Path, default=Path("data/raw"))
     parser.add_argument("--budget", type=int, default=20)
     parser.add_argument("--out", type=Path, default=Path("docs/baselines.md"))
+    parser.add_argument(
+        "--final", action="store_true", help="also score the untouched test period (do this once)"
+    )
     args = parser.parse_args()
 
-    train, validation, _ = time_split(load_transactions(sorted(args.raw.glob("*.csv"))))
+    train, validation, test = time_split(load_transactions(sorted(args.raw.glob("*.csv"))))
     seen = pd.concat([train, validation])  # test rows never enter feature building
     features = build_features(seen)
     model = fit(features.loc[train.index], train)
@@ -142,6 +189,10 @@ def main() -> None:
         ceiling = best_possible_recall(label, ts, budget)
         sweep.append(f"| {budget} | {ceiling:.3f} | {recalls[0]:.3f} | {recalls[1]:.3f} |")
 
+    scored = validation.assign(score=model.raw_score(matrix))
+    probability = model.probability(matrix)
+    sweep += calibration_table(probability, label) + triage_table(scored, probability)
+
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(
         report(results, gain, error, args.budget, len(validation), int(label.sum()))
@@ -153,6 +204,21 @@ def main() -> None:
     with open("artifacts/model.pkl", "wb") as handle:
         pickle.dump(model, handle)
     print(f"wrote {args.out} and artifacts/model.pkl")
+    if args.final:
+        everything = build_features(pd.concat([train, validation, test])).loc[test.index]
+        final = evaluate(
+            model.raw_score(model.matrix(everything, test["category"])),
+            test["is_fraud"].to_numpy(),
+            test["ts"],
+            args.budget,
+        )
+        args.out.with_name("test-results.md").write_text(
+            "# Final test-period result\n\n"
+            f"PR-AUC {final['pr_auc']:.3f}, recall {final['recall']:.3f}, precision "
+            f"{final['precision']:.3f} at {args.budget} alerts per day.\n",
+            encoding="utf-8",
+        )
+        print("wrote test-results.md")
 
 
 if __name__ == "__main__":

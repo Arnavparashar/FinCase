@@ -4,10 +4,11 @@ import argparse
 import json
 
 from casefile.agents.graph import investigate
-from casefile.agents.llm import OllamaLLM
+from casefile.agents.llm import make_llm
+from casefile.config import load_env, log
 from casefile.pipeline import load_workspace
 from casefile.store import Store
-from casefile.tools import Toolbox
+from casefile.triage import triage
 
 
 def main() -> None:
@@ -15,7 +16,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("investigate", help="run the agents on alerts")
     run.add_argument("--limit", type=int, default=5)
-    run.add_argument("--model", default="qwen2.5:7b")
+    run.add_argument("--model", help="ollama:<model> or anthropic:<model>")
     commands.add_parser("queue", help="cases waiting for a human")
     commands.add_parser("show", help="one case").add_argument("case_id")
     decide = commands.add_parser("decide", help="record your verdict")
@@ -24,17 +25,19 @@ def main() -> None:
     decide.add_argument("--analyst", required=True)
     decide.add_argument("--comment", default="")
     args = parser.parse_args()
+    load_env()
     store = Store()
 
     if args.command == "investigate":
         work = load_workspace()
-        llm = OllamaLLM(args.model)
-        top = work.cases.sort_values("score", ascending=False).head(args.limit)
-        for row, case in top.iterrows():
-            box = Toolbox(work.history, case["trans_num"])
+        llm = make_llm(args.model)
+        for found in triage(work.cases)[: args.limit]:
+            row = work.row_of(found["case_id"])
+            box = work.toolbox(found["case_id"])
             result = investigate(llm, box, box.alert(), [work.explanation(row)])
-            store.record_investigation(case["trans_num"], llm.name, result)
-            print(f"{case['trans_num']}  {result.verdict}  {result.status}")
+            store.record_investigation(found["case_id"], llm.name, result)
+            log("investigated", case=found["case_id"], status=result.status, tokens=result.tokens)
+            print(f"{found['case_id']}  {result.verdict}  {result.status}")
     elif args.command == "queue":
         for case_id in store.queue():
             found = store.latest(case_id, "investigation")

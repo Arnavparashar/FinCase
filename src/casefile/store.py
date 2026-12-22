@@ -71,3 +71,9 @@ class Store:
             "(SELECT case_id FROM events WHERE kind = 'decision') GROUP BY case_id ORDER BY MIN(id)"
         )
         return [row[0] for row in rows]
+
+    def override_rate(self) -> float | None:
+        """Share of decided cases where the latest human verdict differs from the agent's."""
+        rows = self.db.execute("SELECT DISTINCT case_id FROM events WHERE kind = 'decision'")
+        decided = [self.latest(row[0], "decision")["override"] for row in rows.fetchall()]
+        return sum(decided) / len(decided) if decided else None
